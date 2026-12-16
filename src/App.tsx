@@ -1,0 +1,747 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FileDown,
+  FileText,
+  FolderOpen,
+  Layers,
+  List,
+  Moon,
+  PieChart,
+  Save,
+  Settings2,
+  Sparkles,
+  Sun,
+  Upload,
+} from 'lucide-react';
+import {
+  DEFAULT_STATUSES,
+  DRAWING_UNITS,
+  LOCAL_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from './constants';
+import type {
+  DrawingUnit,
+  PipeElement,
+  ProjectMeta,
+  ProjectState,
+  StatusDefinition,
+} from './types';
+import { parseDxfString } from './lib/dxfParser';
+import { generateSamplePipeNetworkDxf } from './lib/sampleDxf';
+import { computeDashboardSummary } from './lib/dashboardStats';
+import type { ViewTransform } from './lib/cadGeometry';
+import { CadCanvas } from './components/CadCanvas';
+import { DashboardPanel } from './components/DashboardPanel';
+import { SelectionInspector } from './components/SelectionInspector';
+import { LayerPanel } from './components/LayerPanel';
+import { PipeListPanel } from './components/PipeListPanel';
+import { StatusManagerModal } from './components/StatusManagerModal';
+import { ExportModal } from './components/ExportModal';
+
+function createEmptyProject(): ProjectState {
+  return {
+    version: 1,
+    meta: {
+      projectName: 'مشروع شبكة المواسير',
+      projectCode: '',
+      clientName: '',
+      contractorName: '',
+      engineerName: '',
+      fileName: '',
+      drawingUnit: 'm',
+      unitScaleToMeters: 1,
+      savedAt: new Date().toISOString(),
+    },
+    statuses: DEFAULT_STATUSES.map((s) => ({ ...s })),
+    layers: {},
+    elements: [],
+    annotations: [],
+    bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
+  };
+}
+
+type SidebarTab = 'overview' | 'layers' | 'table';
+
+export function App() {
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  const [project, setProject] = useState<ProjectState>(() => {
+    try {
+      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as ProjectState;
+        if (parsed && Array.isArray(parsed.elements) && Array.isArray(parsed.statuses)) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+    return createEmptyProject();
+  });
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const canvasViewportRef = useRef<{
+    view: ViewTransform;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add('dark');
+    else root.classList.remove('dark');
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
+  }, [darkMode]);
+
+  // Auto-save project to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
+    } catch {
+      // ignore quota error for very large DXF files
+    }
+  }, [project]);
+
+  const unitShortLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'م';
+
+  const summary = useMemo(
+    () =>
+      computeDashboardSummary(
+        project.elements,
+        project.layers,
+        project.statuses,
+        project.meta.unitScaleToMeters
+      ),
+    [project.elements, project.layers, project.statuses, project.meta.unitScaleToMeters]
+  );
+
+  const selectedElements = useMemo(
+    () => project.elements.filter((el) => selectedIds.has(el.id)),
+    [project.elements, selectedIds]
+  );
+
+  const loadDxfContent = useCallback(
+    (content: string, fileName: string) => {
+      const defaultStatus =
+        project.statuses.find((s) => s.isDefaultUnstarted)?.id ??
+        project.statuses[0]?.id ??
+        'unstarted';
+      const parsed = parseDxfString(content, defaultStatus);
+
+      if (parsed.elements.length === 0) {
+        showToast('لم يتم العثور على عناصر خطية (LINE/POLYLINE/ARC) داخل ملف DXF.');
+        return;
+      }
+
+      const unitMeta = DRAWING_UNITS[parsed.detectedUnit] ?? DRAWING_UNITS.m;
+      const baseTitle = fileName.replace(/\.dxf$/i, '') || 'شبكة مواسير';
+
+      setProject((prev) => ({
+        ...prev,
+        meta: {
+          ...prev.meta,
+          projectName: baseTitle,
+          fileName,
+          drawingUnit: parsed.detectedUnit,
+          unitScaleToMeters: unitMeta.scaleToMeters,
+          savedAt: new Date().toISOString(),
+        },
+        layers: parsed.layers,
+        elements: parsed.elements,
+        annotations: parsed.annotations,
+        bounds: parsed.bounds,
+      }));
+      setSelectedIds(new Set());
+      showToast(
+        `تم استيراد ${parsed.elements.length} عنصر (${Object.keys(parsed.layers).length} طبقات) بنجاح`
+      );
+    },
+    [project.statuses, showToast]
+  );
+
+  const handleDxfFile = useCallback(
+    (file: File) => {
+      if (!file.name.toLowerCase().endsWith('.dxf')) {
+        showToast('الرجاء اختيار ملف بصيغة .dxf فقط');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          loadDxfContent(reader.result, file.name);
+        }
+      };
+      reader.readAsText(file);
+    },
+    [loadDxfContent, showToast]
+  );
+
+  const handleLoadSample = useCallback(() => {
+    const sample = generateSamplePipeNetworkDxf();
+    loadDxfContent(sample, 'sample-pipe-network.dxf');
+  }, [loadDxfContent]);
+
+  // Save / Open .json project
+  const handleSaveProjectJson = () => {
+    const updated: ProjectState = {
+      ...project,
+      meta: { ...project.meta, savedAt: new Date().toISOString() },
+    };
+    const blob = new Blob([JSON.stringify(updated, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = (project.meta.projectName || 'pipe-project').replace(/[\\/:*?"<>|]/g, '_');
+    a.href = url;
+    a.download = `${safeName}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('تم حفظ ملف المشروع (.json) على جهازك');
+  };
+
+  const handleOpenProjectJson = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as ProjectState;
+        if (!parsed || !Array.isArray(parsed.elements) || !Array.isArray(parsed.statuses)) {
+          throw new Error('صيغة ملف المشروع غير صالحة');
+        }
+        setProject(parsed);
+        setSelectedIds(new Set());
+        showToast(`تم استعادة المشروع "${parsed.meta.projectName}" بنجاح`);
+      } catch {
+        showToast('تعذر قراءة ملف المشروع JSON. تأكد من سلامة الملف.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // Status assignment & element metadata updates
+  const handleAssignStatus = (statusId: string) => {
+    if (selectedIds.size === 0) return;
+    const now = new Date().toISOString();
+    setProject((prev) => ({
+      ...prev,
+      elements: prev.elements.map((el) =>
+        selectedIds.has(el.id) ? { ...el, statusId, updatedAt: now } : el
+      ),
+    }));
+  };
+
+  const handleUpdateSingleMeta = (
+    id: string,
+    patch: Partial<Pick<PipeElement, 'code' | 'diameter' | 'notes'>>
+  ) => {
+    setProject((prev) => ({
+      ...prev,
+      elements: prev.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
+    }));
+  };
+
+  const handleBatchUpdateMeta = (patch: {
+    diameter?: string;
+    notes?: string;
+    codePrefix?: string;
+  }) => {
+    let seq = 1;
+    setProject((prev) => ({
+      ...prev,
+      elements: prev.elements.map((el) => {
+        if (!selectedIds.has(el.id)) return el;
+        const next: PipeElement = { ...el };
+        if (patch.diameter !== undefined) next.diameter = patch.diameter;
+        if (patch.notes !== undefined) next.notes = patch.notes;
+        if (patch.codePrefix) {
+          next.code = `${patch.codePrefix}${String(seq).padStart(3, '0')}`;
+          seq += 1;
+        }
+        return next;
+      }),
+    }));
+    showToast('تم تحديث بيانات الخطوط المحددة');
+  };
+
+  // Layer actions
+  const handleToggleLayerVisible = (layerName: string) => {
+    setProject((prev) => ({
+      ...prev,
+      layers: {
+        ...prev.layers,
+        [layerName]: {
+          ...prev.layers[layerName],
+          visible: !prev.layers[layerName].visible,
+        },
+      },
+    }));
+  };
+
+  const handleToggleLayerReference = (layerName: string) => {
+    setProject((prev) => ({
+      ...prev,
+      layers: {
+        ...prev.layers,
+        [layerName]: {
+          ...prev.layers[layerName],
+          isReference: !prev.layers[layerName].isReference,
+        },
+      },
+    }));
+  };
+
+  const handleShowAllLayers = () => {
+    setProject((prev) => {
+      const next = { ...prev.layers };
+      for (const k of Object.keys(next)) {
+        next[k] = { ...next[k], visible: true };
+      }
+      return { ...prev, layers: next };
+    });
+  };
+
+  const handleShowPipesOnly = () => {
+    setProject((prev) => {
+      const next = { ...prev.layers };
+      for (const k of Object.keys(next)) {
+        next[k] = { ...next[k], visible: !next[k].isReference };
+      }
+      return { ...prev, layers: next };
+    });
+  };
+
+  // Status Manager CRUD
+  const handleUpdateStatus = (id: string, patch: Partial<StatusDefinition>) => {
+    setProject((prev) => ({
+      ...prev,
+      statuses: prev.statuses.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const handleAddStatus = (name: string, color: string) => {
+    const id = `custom_${Date.now()}`;
+    setProject((prev) => ({
+      ...prev,
+      statuses: [...prev.statuses, { id, name, color }],
+    }));
+  };
+
+  const handleDeleteStatus = (id: string) => {
+    const fallbackId =
+      project.statuses.find((s) => s.isDefaultUnstarted)?.id ??
+      project.statuses[0]?.id ??
+      'unstarted';
+    if (id === fallbackId) return;
+    setProject((prev) => ({
+      ...prev,
+      statuses: prev.statuses.filter((s) => s.id !== id),
+      elements: prev.elements.map((el) =>
+        el.statusId === id ? { ...el, statusId: fallbackId } : el
+      ),
+    }));
+  };
+
+  const handleResetStatuses = () => {
+    const validIds = new Set(DEFAULT_STATUSES.map((s) => s.id));
+    setProject((prev) => ({
+      ...prev,
+      statuses: DEFAULT_STATUSES.map((s) => ({ ...s })),
+      elements: prev.elements.map((el) =>
+        validIds.has(el.statusId) ? el : { ...el, statusId: 'unstarted' }
+      ),
+    }));
+  };
+
+  const handleSelectByStatus = (statusId: string) => {
+    const ids = new Set(
+      project.elements
+        .filter((el) => !project.layers[el.layer]?.isReference && el.statusId === statusId)
+        .map((el) => el.id)
+    );
+    setSelectedIds(ids);
+  };
+
+  const handleUnitChange = (unit: DrawingUnit) => {
+    const info = DRAWING_UNITS[unit] ?? DRAWING_UNITS.m;
+    setProject((prev) => ({
+      ...prev,
+      meta: {
+        ...prev.meta,
+        drawingUnit: unit,
+        unitScaleToMeters: info.scaleToMeters,
+      },
+    }));
+  };
+
+  const handleUpdateProjectMeta = (patch: Partial<ProjectMeta>) => {
+    setProject((prev) => ({
+      ...prev,
+      meta: { ...prev.meta, ...patch },
+    }));
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Top Navbar */}
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 shadow-sm z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white font-extrabold shadow-sm shrink-0">
+            DXF
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={project.meta.projectName}
+                onChange={(e) => handleUpdateProjectMeta({ projectName: e.target.value })}
+                aria-label="اسم المشروع"
+                className="bg-transparent font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-1 -mr-1 truncate max-w-[220px] sm:max-w-[300px]"
+              />
+              {project.meta.fileName && (
+                <span
+                  dir="ltr"
+                  className="hidden md:inline-block rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300"
+                >
+                  {project.meta.fileName}
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              متابع الموقف التنفيذي لشبكات المواسير • حفظ تلقائي محلي
+            </div>
+          </div>
+        </div>
+
+        {/* Action Toolbar */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {/* Import DXF */}
+          <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-bold text-white dark:text-slate-900 hover:opacity-90 transition">
+            <Upload className="h-3.5 w-3.5" />
+            استيراد DXF
+            <input
+              type="file"
+              accept=".dxf"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleDxfFile(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={handleLoadSample}
+            title="تحميل شبكة مواسير تجريبية جاهزة للاختبار"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+            <span className="hidden sm:inline">عينة تجريبية</span>
+          </button>
+
+          {/* Drawing Unit Selector */}
+          <select
+            value={project.meta.drawingUnit}
+            onChange={(e) => handleUnitChange(e.target.value as DrawingUnit)}
+            title="وحدة رسم ملف DXF"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+          >
+            {Object.entries(DRAWING_UNITS).map(([key, val]) => (
+              <option key={key} value={key}>
+                {val.label}
+              </option>
+            ))}
+          </select>
+
+          {/* Save / Load JSON */}
+          <button
+            type="button"
+            onClick={handleSaveProjectJson}
+            disabled={project.elements.length === 0}
+            title="حفظ المشروع كملف JSON"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 transition"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">حفظ JSON</span>
+          </button>
+
+          <label
+            title="فتح مشروع محفوظ بصيغة JSON"
+            className="cursor-pointer inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">فتح JSON</span>
+            <input
+              type="file"
+              accept=".json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleOpenProjectJson(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          {/* Status Settings */}
+          <button
+            type="button"
+            onClick={() => setStatusModalOpen(true)}
+            title="إعدادات الحالات والألوان"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">الحالات</span>
+          </button>
+
+          {/* Export PDF & Drawing CTA */}
+          <button
+            type="button"
+            disabled={project.elements.length === 0}
+            onClick={() => setExportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-40 transition shadow-sm"
+          >
+            <FileDown className="h-4 w-4" />
+            تصدير PDF والتقرير
+          </button>
+
+          {/* Dark / Light Toggle */}
+          <button
+            type="button"
+            onClick={() => setDarkMode((d) => !d)}
+            title={darkMode ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن'}
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+          >
+            {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Sidebar (RTL Right) */}
+        <aside className="w-80 lg:w-96 shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col overflow-hidden">
+          {/* Sidebar Tabs */}
+          <div className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setSidebarTab('overview')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                sidebarTab === 'overview'
+                  ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              }`}
+            >
+              <PieChart className="h-3.5 w-3.5" />
+              التحكم والإحصاء
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab('layers')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                sidebarTab === 'layers'
+                  ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              الطبقات
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab('table')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+                sidebarTab === 'table'
+                  ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              جدول الخطوط
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+            {sidebarTab === 'overview' && (
+              <>
+                <SelectionInspector
+                  selectedElements={selectedElements}
+                  statuses={project.statuses}
+                  unitScaleToMeters={project.meta.unitScaleToMeters}
+                  unitShortLabel={unitShortLabel}
+                  onAssignStatus={handleAssignStatus}
+                  onUpdateSingleMeta={handleUpdateSingleMeta}
+                  onBatchUpdateMeta={handleBatchUpdateMeta}
+                />
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+                  <DashboardPanel
+                    summary={summary}
+                    unitShortLabel={unitShortLabel}
+                    onSelectByStatus={handleSelectByStatus}
+                    onOpenStatusModal={() => setStatusModalOpen(true)}
+                  />
+                </div>
+              </>
+            )}
+
+            {sidebarTab === 'layers' && (
+              <LayerPanel
+                layers={project.layers}
+                onToggleVisible={handleToggleLayerVisible}
+                onToggleReference={handleToggleLayerReference}
+                onShowAll={handleShowAllLayers}
+                onShowPipesOnly={handleShowPipesOnly}
+              />
+            )}
+
+            {sidebarTab === 'table' && (
+              <PipeListPanel
+                elements={project.elements}
+                layers={project.layers}
+                statuses={project.statuses}
+                selectedIds={selectedIds}
+                unitScaleToMeters={project.meta.unitScaleToMeters}
+                unitShortLabel={unitShortLabel}
+                onSelectElement={(id, additive) => {
+                  if (additive) {
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    });
+                  } else {
+                    setSelectedIds(new Set([id]));
+                  }
+                }}
+              />
+            )}
+          </div>
+        </aside>
+
+        {/* CAD Canvas Workspace */}
+        <main className="relative flex-1 flex flex-col overflow-hidden">
+          <CadCanvas
+            elements={project.elements}
+            annotations={project.annotations}
+            layers={project.layers}
+            statuses={project.statuses}
+            bounds={project.bounds}
+            selectedIds={selectedIds}
+            unitScaleToMeters={project.meta.unitScaleToMeters}
+            unitShortLabel={unitShortLabel}
+            darkMode={darkMode}
+            viewRefOut={canvasViewportRef}
+            onSelectChange={setSelectedIds}
+            onDropDxfFile={handleDxfFile}
+            onLoadSample={handleLoadSample}
+          />
+
+          {/* Quick Floating Legend / One-Click Status Bar when elements exist */}
+          {project.elements.length > 0 && (
+            <div className="pointer-events-auto absolute top-3 left-3 hidden xl:flex flex-col gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-2.5 shadow-lg backdrop-blur max-w-[230px]">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                <span className="flex items-center gap-1">
+                  <FileText className="h-3.5 w-3.5 text-blue-500" />
+                  مفتاح الحالات
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStatusModalOpen(true)}
+                  className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  تعديل
+                </button>
+              </div>
+              <div className="space-y-1">
+                {project.statuses.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => {
+                      if (selectedIds.size > 0) handleAssignStatus(st.id);
+                      else handleSelectByStatus(st.id);
+                    }}
+                    title={
+                      selectedIds.size > 0
+                        ? `تطبيق حالة "${st.name}" على الخطوط المحددة`
+                        : `تحديد جميع خطوط "${st.name}"`
+                    }
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] hover:bg-slate-100 dark:hover:bg-slate-800 transition text-right"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: st.color }}
+                      />
+                      <span className="truncate text-slate-700 dark:text-slate-200">
+                        {st.name}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
+      <StatusManagerModal
+        open={statusModalOpen}
+        statuses={project.statuses}
+        onClose={() => setStatusModalOpen(false)}
+        onUpdateStatus={handleUpdateStatus}
+        onAddStatus={handleAddStatus}
+        onDeleteStatus={handleDeleteStatus}
+        onResetDefaults={handleResetStatuses}
+      />
+
+      <ExportModal
+        open={exportModalOpen}
+        project={project}
+        summary={summary}
+        viewportRef={canvasViewportRef}
+        onUpdateMeta={handleUpdateProjectMeta}
+        onClose={() => setExportModalOpen(false)}
+      />
+
+      {/* Toast notification */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-xs font-bold text-white dark:text-slate-900 shadow-xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
