@@ -3,28 +3,28 @@ import type { DrawingUnit, LayerKeywordSettings, StatusDefinition } from './type
 export const DEFAULT_STATUSES: StatusDefinition[] = [
   {
     id: 'unstarted',
-    name: 'لم يبدأ / غير محدد',
+    name: 'Not Started',
     color: '#9E9E9E',
     isDefaultUnstarted: true,
   },
   {
     id: 'excavation',
-    name: 'الحفر (Excavation)',
+    name: 'Excavation',
     color: '#D97706',
   },
   {
     id: 'installation',
-    name: 'التركيب (Installation)',
+    name: 'Installation',
     color: '#2563EB',
   },
   {
     id: 'backfilling',
-    name: 'الردم (Backfilling)',
+    name: 'Backfilling',
     color: '#EAB308',
   },
   {
     id: 'testing',
-    name: 'الاختبار (Testing)',
+    name: 'Testing',
     color: '#16A34A',
     isFinalCompleted: true,
   },
@@ -73,15 +73,16 @@ export const DRAWING_UNITS: Record<
   DrawingUnit,
   { label: string; shortLabel: string; scaleToMeters: number }
 > = {
-  m: { label: 'متر (m)', shortLabel: 'م', scaleToMeters: 1 },
-  cm: { label: 'سنتيمتر (cm)', shortLabel: 'سم', scaleToMeters: 0.01 },
-  mm: { label: 'ملليمتر (mm)', shortLabel: 'مم', scaleToMeters: 0.001 },
-  km: { label: 'كيلومتر (km)', shortLabel: 'كم', scaleToMeters: 1000 },
-  ft: { label: 'قدم (ft)', shortLabel: 'قدم', scaleToMeters: 0.3048 },
-  in: { label: 'بوصة (in)', shortLabel: 'بوصة', scaleToMeters: 0.0254 },
-  unit: { label: 'وحدة رسم (1:1 م)', shortLabel: 'م', scaleToMeters: 1 },
+  m: { label: 'Meters (m)', shortLabel: 'm', scaleToMeters: 1 },
+  cm: { label: 'Centimeters (cm)', shortLabel: 'cm', scaleToMeters: 0.01 },
+  mm: { label: 'Millimeters (mm)', shortLabel: 'mm', scaleToMeters: 0.001 },
+  km: { label: 'Kilometers (km)', shortLabel: 'km', scaleToMeters: 1000 },
+  ft: { label: 'Feet (ft)', shortLabel: 'ft', scaleToMeters: 0.3048 },
+  in: { label: 'Inches (in)', shortLabel: 'in', scaleToMeters: 0.0254 },
+  unit: { label: 'Drawing Units (1:1 m)', shortLabel: 'm', scaleToMeters: 1 },
 };
 
+// Keep storage keys unchanged so previously saved browser data is preserved
 export const LOCAL_STORAGE_KEY = 'pipe_dxf_tracker_project_v1';
 export const KEYWORDS_STORAGE_KEY = 'pipe_dxf_tracker_keywords_v1';
 export const LAYER_CLASSIFICATIONS_STORAGE_KEY = 'pipe_dxf_tracker_layer_classifications_v1';

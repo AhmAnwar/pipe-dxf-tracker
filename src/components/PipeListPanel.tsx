@@ -60,7 +60,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
   return (
     <div className="flex flex-col gap-2.5 h-full">
       <div className="relative">
-        <Search className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+        <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
         <input
           type="text"
           value={query}
@@ -68,8 +68,8 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
             setQuery(e.target.value);
             setPage(0);
           }}
-          placeholder="بحث بالكود، الطبقة، القطر، الملاحظات..."
-          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pr-8 pl-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+          placeholder="Search code, layer, diameter, notes..."
+          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
         />
       </div>
 
@@ -82,7 +82,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
           }}
           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-800 dark:text-slate-200"
         >
-          <option value="all">كل الحالات</option>
+          <option value="all">All Statuses</option>
           {statuses.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -98,7 +98,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
           }}
           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-800 dark:text-slate-200"
         >
-          <option value="all">كل الأنواع</option>
+          <option value="all">All Types</option>
           <option value="LINE">LINE</option>
           <option value="LWPOLYLINE">LWPOLYLINE</option>
           <option value="POLYLINE">POLYLINE</option>
@@ -107,7 +107,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
       </div>
 
       <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-        <span>النتائج: {filtered.length.toLocaleString('en-US')} خط</span>
+        <span>Results: {filtered.length.toLocaleString('en-US')} lines</span>
         {totalPages > 1 && (
           <div className="flex items-center gap-1">
             <button
@@ -115,8 +115,9 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
               disabled={safePage === 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
               className="rounded p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              title="Previous Page"
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronLeft className="h-4 w-4" />
             </button>
             <span>
               {safePage + 1} / {totalPages}
@@ -126,8 +127,9 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
               disabled={safePage >= totalPages - 1}
               onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
               className="rounded p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              title="Next Page"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
         )}
@@ -136,7 +138,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
       <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5 max-h-[50vh]">
         {pageItems.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-400">
-            لا توجد خطوط مطابقة للبحث.
+            No matching pipe lines found.
           </div>
         ) : (
           pageItems.map((el) => {
@@ -147,7 +149,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
                 key={el.id}
                 type="button"
                 onClick={(e) => onSelectElement(el.id, e.shiftKey || e.ctrlKey || e.metaKey)}
-                className={`w-full text-right rounded-xl border px-2.5 py-2 text-xs transition ${
+                className={`w-full text-left rounded-xl border px-2.5 py-2 text-xs transition ${
                   isSel
                     ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
                     : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 hover:border-slate-300 dark:hover:border-slate-700'
@@ -173,7 +175,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
                   </span>
                 </div>
                 <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                  <span>{st?.name ?? 'غير محدد'}</span>
+                  <span>{st?.name ?? 'Not Started'}</span>
                   <span>
                     {el.layer} • {el.type}
                   </span>

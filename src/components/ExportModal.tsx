@@ -45,7 +45,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         viewport: viewportRef.current,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء توليد ملف PDF');
+      setError(err instanceof Error ? err.message : 'Failed to generate PDF report.');
     } finally {
       setExporting(false);
     }
@@ -58,7 +58,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-blue-600 dark:text-blue-400" />
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              تصدير التقرير التنفيذي واللوحة الملونة (PDF / Excel)
+              Export Executive Report & Colored Drawing (PDF / Excel)
             </h2>
           </div>
           <button
@@ -74,11 +74,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {/* Project Metadata */}
           <div className="space-y-3">
             <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              بيانات التقرير والخرطوشة الهندسية
+              Report & Title Block Information
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">اسم المشروع</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Project Name</label>
                 <input
                   type="text"
                   value={project.meta.projectName}
@@ -87,7 +87,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">كود المشروع</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Project Code</label>
                 <input
                   type="text"
                   value={project.meta.projectCode}
@@ -97,32 +97,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">الجهة المالكة</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Client / Owner</label>
                 <input
                   type="text"
                   value={project.meta.clientName}
                   onChange={(e) => onUpdateMeta({ clientName: e.target.value })}
-                  placeholder="اسم المالك / الاستشاري"
+                  placeholder="Owner / Consultant name"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">المقاول المنفذ</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Contractor</label>
                 <input
                   type="text"
                   value={project.meta.contractorName}
                   onChange={(e) => onUpdateMeta({ contractorName: e.target.value })}
-                  placeholder="اسم شركة المقاولات"
+                  placeholder="Contractor company name"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-[11px] text-slate-500 mb-1">مهندس المتابعة</label>
+                <label className="block text-[11px] text-slate-500 mb-1">Site Engineer</label>
                 <input
                   type="text"
                   value={project.meta.engineerName}
                   onChange={(e) => onUpdateMeta({ engineerName: e.target.value })}
-                  placeholder="اسم المهندس المسؤول"
+                  placeholder="Lead tracking engineer"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
                 />
               </div>
@@ -132,7 +132,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {/* Drawing & PDF options */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
             <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              خيارات اللوحة الهندسية والتقرير
+              Drawing & Report Options
             </h3>
             <div className="flex flex-wrap gap-4 text-xs">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -142,7 +142,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   checked={drawingScope === 'full'}
                   onChange={() => setDrawingScope('full')}
                 />
-                <span>تصدير اللوحة كاملة (Full Network)</span>
+                <span>Full Network Drawing</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -151,7 +151,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   checked={drawingScope === 'viewport'}
                   onChange={() => setDrawingScope('viewport')}
                 />
-                <span>نطاق العرض الحالي فقط (Current Zoom)</span>
+                <span>Current Viewport Zoom</span>
               </label>
             </div>
 
@@ -162,7 +162,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   checked={includeDetailedTable}
                   onChange={(e) => setIncludeDetailedTable(e.target.checked)}
                 />
-                <span>تضمين جدول الحصر التفصيلي للخطوط ({summary.totalCount} خط)</span>
+                <span>
+                  Include detailed pipe schedule ({summary.totalCount.toLocaleString('en-US')} lines)
+                </span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -170,7 +172,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   checked={showDrawingLabels}
                   onChange={(e) => setShowDrawingLabels(e.target.checked)}
                 />
-                <span>إظهار أكواد الخطوط على اللوحة المطبوعة</span>
+                <span>Show line codes on exported drawing</span>
               </label>
             </div>
           </div>
@@ -190,7 +192,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 transition"
             >
               <FileSpreadsheet className="h-4 w-4" />
-              تصدير Excel (.xlsx)
+              Export Excel (.xlsx)
             </button>
             <button
               type="button"
@@ -211,12 +213,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {exporting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                جاري تجهيز PDF...
+                Generating PDF...
               </>
             ) : (
               <>
                 <FileText className="h-4 w-4" />
-                تصدير التقرير واللوحة (PDF)
+                Export PDF Report & Drawing
               </>
             )}
           </button>

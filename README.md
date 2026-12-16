@@ -1,59 +1,45 @@
-# متابع الموقف التنفيذي لشبكات المواسير (Pipe DXF Tracker)
+# Infrastructure Tracker App
 
-تطبيق ويب محلي متخصص للمهندسين لمتابعة الموقف التنفيذي لشبكات المواسير (المياه، الصرف الصحي، الري، الحريق، إلخ) انطلاقًا من ملفات الرسومات الهندسية **DXF**، مع إمكانية تحديث حالات التنفيذ لحظيًا وتوليد تقارير تنفيذية ولوحات **PDF** ملونة ومخططات **Excel / CSV** بضغطة زر.
-
----
-
-## المميزات الرئيسية
-
-1. **استيراد وقراءة ملفات DXF (`DXF Parser & Renderer`)**:
-   - السحب والإفلات المباشر لملفات `.dxf` أو اختيارها من الجهاز، بالإضافة إلى شبكة تجريبية جاهزة للاختبار.
-   - تحليل العناصر الهندسية: `LINE`, `LWPOLYLINE`, `POLYLINE`, `ARC` (بما في ذلك الأقواس والـ Bulge)، مع استخراج كل خط كعنصر مستقل وحساب طوله بدقة.
-   - قراءة الطبقات (`Layers`) مع إمكانية إظهار/إخفاء أي طبقة، وتمييز طبقات الخلفية (مثل المباني والطرق والنصوص) لاستبعادها من إجمالي أطوال المواسير.
-   - أدوات تفاعلية للوحة الرسم: التكبير والتصغير (Zoom)، التحريك (Pan)، ملاءمة الشاشة (Fit to Screen)، والتحديد الفردي أو الجماعي بالمربع (Box Select / `Shift+Click`).
-
-2. **إدارة حالات التنفيذ والألوان (Customizable Statuses)**:
-   - خمس حالات افتراضية واضحة:
-     - **لم يبدأ / غير محدد** (`#9E9E9E`)
-     - **الحفر (Excavation)** (`#D97706`)
-     - **التركيب (Installation)** (`#2563EB`)
-     - **الردم (Backfilling)** (`#EAB308`)
-     - **الاختبار (Testing)** (`#16A34A`)
-   - إمكانية تعديل أسماء وألوان الحالات عبر Color Picker مع تحديث فوري للوحة، وإضافة حالات مخصصة جديدة أو حذفها.
-   - إضافة بيانات تفصيلية لكل خط أو لمجموعة خطوط دفعة واحدة (كود الخط، القطر، الملاحظات التنفيذية).
-
-3. **لوحة المعلومات والإحصاءات الفورية**:
-   - حساب فوري لعدد الخطوط، إجمالي الأطوال، والنسب المئوية لكل حالة تنفيذية، بالإضافة إلى نسبة الإنجاز الكلية.
-
-4. **الحفظ المحلي وتصدير المخرجات (PDF & Excel/CSV)**:
-   - حفظ تلقائي في المتصفح (`LocalStorage`) مع إمكانية تصدير واستيراد ملف المشروع بصيغة `.json` لاستكمال العمل لاحقًا.
-   - **تصدير PDF احترافي**: يجمع بين التقرير التنفيذي باللغة العربية (RTL) وجدول الحصر التفصيلي واللوحة الهندسية الملونة بمفتاح الخريطة (Legend) وسهم الشمال ومقياس الرسم وبيانات المشروع.
-   - **تصدير Excel (`.xlsx`) و CSV** لجداول الحصر والإحصاءات.
-
-5. **واجهة عربية متكاملة (RTL)** مع دعم الوضعين الفاتح والداكن (`Light / Dark Mode`).
+A local web application for civil and infrastructure engineers to track pipe network execution status directly from **DXF** drawings, monitor real-time progress metrics, and export formatted executive **PDF** reports, colored engineering drawings, and **Excel / CSV** quantity schedules.
 
 ---
 
-## التشغيل محليًا
+## Key Features
+
+1. **DXF Parser & High-Performance CAD Renderer**:
+   - Drag-and-drop or browse `.dxf` files (plus a built-in sample pipe network DXF).
+   - Parses `LINE`, `LWPOLYLINE`, `POLYLINE`, `ARC` (including bulge arcs), and `BLOCK`/`INSERT` entities with automatic length calculation and `$INSUNITS` detection.
+   - Automatic origin normalization and IQR outlier filtering for large survey/UTM coordinates and 100,000+ entity drawings using chunked GPU stroke batching.
+   - Interactive canvas tools: smooth Zoom, Pan, Fit to Screen, single-click and drag Box Select (`Shift+Click` to add).
+
+2. **English Layer Keyword Auto-Sorting & Manual Overrides**:
+   - Automatic case-insensitive classification of DXF layers using customizable **Pipe Keywords** (`PIPE`, `NET`, `WATER`, `SEWER`, `FORCE`, `MAIN`, `IRRIG`, `DRAIN`, `UPVC`, `HDPE`, `GRP`, `DI`, `FF`) and priority **Exclude/Reference Keywords** (`ROAD`, `CURB`, `BLDG`, `BUILD`, `TEXT`, `DIM`, `TITLE`, `BORDER`, `FRAME`, `HATCH`, `CONTOUR`, `MH`, `MANHOLE`, `GRID`, `AXIS`).
+   - Clear `Auto (KEYWORD)` / `Manual` badges, 1-click toggles between **Pipe Lines**, **Reference**, and **Excluded/Hidden**, plus **Isolate Layer**.
+
+3. **Customizable Execution Statuses & Live Dashboard**:
+   - Default statuses: **Not Started** (`#9E9E9E`), **Excavation** (`#D97706`), **Installation** (`#2563EB`), **Backfilling** (`#EAB308`), and **Testing** (`#16A34A`).
+   - Edit status names/colors with a Color Picker or add/delete custom statuses with instant canvas updates.
+   - Edit line codes, diameters, and field notes individually or in batches.
+
+4. **Local Persistence & Exports (PDF / Excel / CSV / JSON)**:
+   - Automatic local persistence in IndexedDB and LocalStorage (preserving keywords, layer classifications, and progress).
+   - Export/import `.json` project snapshots.
+   - Generate multi-page **PDF** reports combining the Executive Summary, Pipe Schedule, and a colored engineering drawing with Legend, North Arrow, Scale Bar, and Title Block.
+   - Export quantity schedules as **Excel (`.xlsx`)** and **CSV (`.csv`)**.
+
+---
+
+## Running Locally
 
 ```bash
-# تثبيت الحزم
+# Install dependencies
 npm install
 
-# تشغيل خادم التطوير المحلي
+# Start local dev server
 npm run dev
 
-# بناء نسخة الإنتاج
+# Build production bundle
 npm run build
 ```
 
-ثم افتح الرابط الظاهر في الطرفية (عادةً `http://localhost:5173`).
-
----
-
-## طريقة الاستخدام
-
-1. اسحب ملف `.dxf` وأفلته في منطقة الرسم أو اضغط **استيراد DXF** (أو جرّب **عينة تجريبية**).
-2. تأكد من وحدة الرسم الصحيحة من القائمة العلوية (`متر`, `سنتيمتر`, `ملليمتر`...) ومن تصنيف الطبقات في تبويب **الطبقات** (مواسير vs خلفية).
-3. حدد خطًا واحدًا أو اسحب مربعًا لتحديد عدة خطوط، ثم اختر الحالة التنفيذية وأضف القطر والكود والملاحظات.
-4. اضغط **تصدير PDF والتقرير** لتوليد التقرير التنفيذي واللوحة الهندسية الملونة أو تصدير جدول الحصر بصيغة Excel/CSV.
+Open `http://localhost:5173/` in your browser.

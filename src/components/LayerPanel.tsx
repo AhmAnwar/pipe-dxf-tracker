@@ -55,7 +55,6 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
     return Object.values(layers)
       .filter((l) => !q || l.name.toLowerCase().includes(q))
       .sort((a, b) => {
-        // Pipe layers first, then reference, then hidden; sorted by entityCount desc
         const score = (l: DxfLayer) => (!l.visible ? 2 : l.isReference ? 1 : 0);
         const diff = score(a) - score(b);
         if (diff !== 0) return diff;
@@ -94,7 +93,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
         >
           <span className="flex items-center gap-1.5">
             <Filter className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-            الفرز التلقائي بالكلمات المفتاحية (English)
+            Layer Keyword Auto-Sorting
           </span>
           {keywordsExpanded ? (
             <ChevronUp className="h-4 w-4 text-slate-500" />
@@ -109,10 +108,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
-                  كلمات خطوط المواسير ({keywordSettings.pipeKeywords.length})
+                  Pipe Layer Keywords ({keywordSettings.pipeKeywords.length})
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1" dir="ltr">
+              <div className="flex flex-wrap gap-1">
                 {keywordSettings.pipeKeywords.map((kw) => (
                   <span
                     key={kw}
@@ -122,7 +121,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveKeyword('pipe', kw)}
-                      aria-label={`حذف ${kw}`}
+                      aria-label={`Remove ${kw}`}
                       className="text-blue-500 hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <X className="h-2.5 w-2.5" />
@@ -130,7 +129,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                   </span>
                 ))}
               </div>
-              <form onSubmit={handleSubmitPipeKw} className="flex gap-1" dir="ltr">
+              <form onSubmit={handleSubmitPipeKw} className="flex gap-1">
                 <input
                   type="text"
                   value={newPipeKw}
@@ -140,7 +139,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                 />
                 <button
                   type="submit"
-                  title="إضافة كلمة مواسير"
+                  title="Add Pipe Keyword"
                   className="rounded-lg bg-blue-600 px-2 py-1 text-white hover:bg-blue-700 transition"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -152,10 +151,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                  كلمات المرجع / الاستبعاد (ذات أولوية) ({keywordSettings.excludeKeywords.length})
+                  Exclude / Reference Keywords (Priority) ({keywordSettings.excludeKeywords.length})
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1" dir="ltr">
+              <div className="flex flex-wrap gap-1">
                 {keywordSettings.excludeKeywords.map((kw) => (
                   <span
                     key={kw}
@@ -165,7 +164,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveKeyword('exclude', kw)}
-                      aria-label={`حذف ${kw}`}
+                      aria-label={`Remove ${kw}`}
                       className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <X className="h-2.5 w-2.5" />
@@ -173,7 +172,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                   </span>
                 ))}
               </div>
-              <form onSubmit={handleSubmitExcludeKw} className="flex gap-1" dir="ltr">
+              <form onSubmit={handleSubmitExcludeKw} className="flex gap-1">
                 <input
                   type="text"
                   value={newExcludeKw}
@@ -183,7 +182,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                 />
                 <button
                   type="submit"
-                  title="إضافة كلمة استبعاد"
+                  title="Add Exclude Keyword"
                   className="rounded-lg bg-slate-700 px-2 py-1 text-white hover:bg-slate-800 transition"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -200,16 +199,16 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                 className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-40 transition shadow-sm"
               >
                 <Filter className="h-3.5 w-3.5" />
-                تطبيق الفرز الآن
+                Apply Sorting Now
               </button>
               <button
                 type="button"
                 onClick={onResetKeywords}
-                title="استعادة الكلمات الافتراضية"
+                title="Restore Default Keywords"
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-3 w-3" />
-                افتراضي
+                Defaults
               </button>
             </div>
           </div>
@@ -220,7 +219,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
           <Layers className="h-4 w-4 text-blue-500" />
-          طبقات الرسم
+          Drawing Layers
           <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-slate-400">
             {totalCount}
           </span>
@@ -230,16 +229,16 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
             type="button"
             onClick={onShowPipesOnly}
             className="rounded px-2 py-0.5 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50"
-            title="إخفاء طبقات المرجع وإظهار المواسير فقط مع ملاءمة العرض"
+            title="Show pipe layers only and fit to screen"
           >
-            المواسير فقط
+            Pipes Only
           </button>
           <button
             type="button"
             onClick={onShowAll}
             className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            إظهار الكل
+            Show All
           </button>
         </div>
       </div>
@@ -247,14 +246,14 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
       {totalCount > 0 && (
         <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
           <span className="rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 font-semibold">
-            مواسير: {pipeCount}
+            Pipes: {pipeCount}
           </span>
           <span className="rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 font-semibold">
-            مرجع: {refCount}
+            Reference: {refCount}
           </span>
           {hiddenCount > 0 && (
             <span className="rounded bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 px-1.5 py-0.5 font-semibold">
-              مستبعد/مخفي: {hiddenCount}
+              Excluded/Hidden: {hiddenCount}
             </span>
           )}
         </div>
@@ -262,30 +261,30 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
 
       {totalCount > 5 && (
         <div className="relative">
-          <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="تصفية الطبقات..."
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pr-8 pl-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+            placeholder="Filter layers..."
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
           />
         </div>
       )}
 
       {layerList.length === 0 ? (
         <p className="text-xs text-slate-400 py-2">
-          {totalCount === 0 ? 'لا توجد طبقات محمّلة بعد.' : 'لا توجد طبقات مطابقة للبحث.'}
+          {totalCount === 0 ? 'No layers loaded yet.' : 'No matching layers found.'}
         </p>
       ) : (
         <div className="max-h-[42vh] overflow-y-auto space-y-1.5 pr-0.5">
           {layerList.map((lyr) => {
             const isManual = lyr.classificationSource === 'manual';
             const sourceTitle = isManual
-              ? 'تم تعديل تصنيف هذه الطبقة يدويًا'
+              ? 'Layer classification manually overridden'
               : lyr.matchedKeyword
-                ? `تصنيف تلقائي بالكلمة المفتاحية: ${lyr.matchedKeyword}`
-                : 'تصنيف تلقائي (لم يطابق كلمات المواسير)';
+                ? `Auto-classified by keyword: ${lyr.matchedKeyword}`
+                : 'Auto-classified (no pipe keyword matched)';
 
             return (
               <div
@@ -302,7 +301,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                       type="button"
                       onClick={() => onToggleVisible(lyr.name)}
                       className="text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 shrink-0"
-                      title={lyr.visible ? 'إخفاء الطبقة' : 'إظهار الطبقة'}
+                      title={lyr.visible ? 'Hide Layer' : 'Show Layer'}
                     >
                       {lyr.visible ? (
                         <Eye className="h-3.5 w-3.5" />
@@ -321,7 +320,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                       {lyr.name}
                     </span>
                     <span className="text-[10px] text-slate-400 shrink-0">
-                      ({lyr.entityCount})
+                      ({lyr.entityCount.toLocaleString('en-US')})
                     </span>
                   </div>
 
@@ -335,10 +334,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     }`}
                   >
                     {isManual
-                      ? 'تعديل يدوي'
+                      ? 'Manual'
                       : lyr.matchedKeyword
-                        ? `تلقائي (${lyr.matchedKeyword})`
-                        : 'تلقائي'}
+                        ? `Auto (${lyr.matchedKeyword})`
+                        : 'Auto'}
                   </span>
                 </div>
 
@@ -348,7 +347,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleReference(lyr.name)}
-                      title="تبديل سريع بنقرة واحدة بين مواسير ومرجع"
+                      title="One-click toggle between Pipe Lines and Reference"
                       className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition ${
                         !lyr.visible
                           ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-300'
@@ -360,17 +359,17 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                       {!lyr.visible ? (
                         <>
                           <EyeOff className="h-2.5 w-2.5" />
-                          مستبعد/مخفي
+                          Excluded/Hidden
                         </>
                       ) : lyr.isReference ? (
                         <>
                           <MapIcon className="h-2.5 w-2.5" />
-                          مرجع (انقر للتحويل لمواسير)
+                          Reference (Click to set Pipe)
                         </>
                       ) : (
                         <>
                           <Wrench className="h-2.5 w-2.5" />
-                          خطوط مواسير
+                          Pipe Lines
                         </>
                       )}
                     </button>
@@ -379,10 +378,10 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onSetExcluded(lyr.name)}
-                        title="استبعاد وإخفاء هذه الطبقة من المسقط والحسابات"
+                        title="Exclude and hide this layer from canvas and totals"
                         className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 transition"
                       >
-                        استبعاد
+                        Exclude
                       </button>
                     )}
                   </div>
@@ -390,11 +389,11 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onIsolateLayer(lyr.name)}
-                    title="عزل هذه الطبقة فقط وملاءمة العرض عليها"
+                    title="Isolate this layer and fit to screen"
                     className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 inline-flex items-center gap-0.5"
                   >
                     <Focus className="h-3 w-3" />
-                    عزل
+                    Isolate
                   </button>
                 </div>
               </div>

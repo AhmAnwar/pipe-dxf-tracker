@@ -2,24 +2,32 @@ import * as XLSX from 'xlsx';
 import type { DashboardSummary, ProjectState } from '../types';
 import { DRAWING_UNITS } from '../constants';
 
+function toFileSlug(name: string): string {
+  return (name || 'project')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .toLowerCase()
+    .replace(/\s+/g, '-');
+}
+
 export function exportProjectToExcel(
   project: ProjectState,
   summary: DashboardSummary
 ): void {
   const wb = XLSX.utils.book_new();
-  const unitLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'م';
+  const unitLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'm';
 
   // Sheet 1: Executive Summary
   const summaryRows: Array<Array<string | number>> = [
-    ['التقرير الإحصائي التنفيذي لشبكة المواسير'],
-    ['اسم المشروع', project.meta.projectName],
-    ['كود المشروع', project.meta.projectCode || '-'],
-    ['الجهة المالكة', project.meta.clientName || '-'],
-    ['المقاول', project.meta.contractorName || '-'],
-    ['ملف DXF المصدر', project.meta.fileName || '-'],
-    ['تاريخ التصدير', new Date().toLocaleDateString('ar-EG')],
+    ['Infrastructure Tracker App — Executive Network Progress Report'],
+    ['Project Name', project.meta.projectName],
+    ['Project Code', project.meta.projectCode || '-'],
+    ['Client / Owner', project.meta.clientName || '-'],
+    ['Contractor', project.meta.contractorName || '-'],
+    ['Site Engineer', project.meta.engineerName || '-'],
+    ['Source DXF File', project.meta.fileName || '-'],
+    ['Export Date', new Date().toLocaleDateString('en-US')],
     [],
-    ['الحالة التنفيذية', 'عدد الخطوط', `إجمالي الطول (${unitLabel})`, 'النسبة المئوية (%)'],
+    ['Execution Status', 'Line Count', `Total Length (${unitLabel})`, 'Share (%)'],
     ...summary.stats.map((st) => [
       st.status.name,
       st.count,
@@ -27,9 +35,9 @@ export function exportProjectToExcel(
       Number(st.lengthPercent.toFixed(2)),
     ]),
     [],
-    ['الإجمالي الكلي للشبكة', summary.totalCount, Number(summary.totalLengthMeters.toFixed(2)), 100],
+    ['Grand Total Network', summary.totalCount, Number(summary.totalLengthMeters.toFixed(2)), 100],
     [
-      'نسبة الإنجاز (بدأ التنفيذ)',
+      'Overall Started Progress',
       summary.startedCount,
       Number(summary.startedLengthMeters.toFixed(2)),
       Number(summary.startedPercent.toFixed(2)),
@@ -38,7 +46,7 @@ export function exportProjectToExcel(
 
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
   wsSummary['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 20 }, { wch: 18 }];
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'الملخص الإحصائي');
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Executive Summary');
 
   // Sheet 2: Pipe Schedule
   const statusMap = new Map(project.statuses.map((s) => [s.id, s.name]));
@@ -46,15 +54,15 @@ export function exportProjectToExcel(
 
   const scheduleRows: Array<Array<string | number>> = [
     [
-      'م',
-      'كود الخط',
-      'المعرف',
-      'النوع الهندسي',
-      'الطبقة',
-      'القطر',
-      `الطول (${unitLabel})`,
-      'الحالة التنفيذية',
-      'ملاحظات تنفيذية',
+      '#',
+      'Line Code',
+      'Element ID',
+      'Geometry Type',
+      'Layer',
+      'Diameter',
+      `Length (${unitLabel})`,
+      'Execution Status',
+      'Field Notes',
     ],
     ...pipeElements.map((el, idx) => [
       idx + 1,
@@ -64,7 +72,7 @@ export function exportProjectToExcel(
       el.layer,
       el.diameter || '-',
       Number((el.lengthRaw * project.meta.unitScaleToMeters).toFixed(2)),
-      statusMap.get(el.statusId) ?? 'غير محدد',
+      statusMap.get(el.statusId) ?? 'Not Started',
       el.notes || '',
     ]),
   ];
@@ -75,20 +83,20 @@ export function exportProjectToExcel(
     { wch: 14 },
     { wch: 12 },
     { wch: 14 },
-    { wch: 16 },
+    { wch: 18 },
     { wch: 14 },
     { wch: 14 },
     { wch: 24 },
     { wch: 32 },
   ];
-  XLSX.utils.book_append_sheet(wb, wsSchedule, 'جدول حصر الخطوط');
+  XLSX.utils.book_append_sheet(wb, wsSchedule, 'Pipe Schedule');
 
-  const safeName = (project.meta.projectName || 'pipe-network').replace(/[\\/:*?"<>|]/g, '_');
-  XLSX.writeFile(wb, `${safeName}-schedule.xlsx`);
+  const slug = toFileSlug(project.meta.projectName);
+  XLSX.writeFile(wb, `infrastructure-tracker-${slug}-schedule.xlsx`);
 }
 
 export function exportProjectToCsv(project: ProjectState): void {
-  const unitLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'م';
+  const unitLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'm';
   const statusMap = new Map(project.statuses.map((s) => [s.id, s.name]));
   const pipeElements = project.elements.filter((el) => !project.layers[el.layer]?.isReference);
 
@@ -101,15 +109,15 @@ export function exportProjectToCsv(project: ProjectState): void {
   };
 
   const headers = [
-    'م',
-    'كود الخط',
-    'المعرف',
-    'النوع',
-    'الطبقة',
-    'القطر',
-    `الطول (${unitLabel})`,
-    'الحالة التنفيذية',
-    'ملاحظات',
+    '#',
+    'Line Code',
+    'Element ID',
+    'Geometry Type',
+    'Layer',
+    'Diameter',
+    `Length (${unitLabel})`,
+    'Execution Status',
+    'Field Notes',
   ];
 
   const rows = pipeElements.map((el, idx) =>
@@ -121,20 +129,20 @@ export function exportProjectToCsv(project: ProjectState): void {
       el.layer,
       el.diameter || '',
       (el.lengthRaw * project.meta.unitScaleToMeters).toFixed(2),
-      statusMap.get(el.statusId) ?? 'غير محدد',
+      statusMap.get(el.statusId) ?? 'Not Started',
       el.notes || '',
     ]
       .map(escapeCsv)
       .join(',')
   );
 
-  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+  const csvContent = [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const safeName = (project.meta.projectName || 'pipe-network').replace(/[\\/:*?"<>|]/g, '_');
+  const slug = toFileSlug(project.meta.projectName);
   a.href = url;
-  a.download = `${safeName}-schedule.csv`;
+  a.download = `infrastructure-tracker-${slug}-schedule.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

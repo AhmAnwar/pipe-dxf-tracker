@@ -47,11 +47,36 @@ import { PipeListPanel } from './components/PipeListPanel';
 import { StatusManagerModal } from './components/StatusManagerModal';
 import { ExportModal } from './components/ExportModal';
 
+const LEGACY_STATUS_NAME_MAP: Record<string, string> = {
+  'لم يبدأ / غير محدد': 'Not Started',
+  'الحفر (Excavation)': 'Excavation',
+  'التركيب (Installation)': 'Installation',
+  'الردم (Backfilling)': 'Backfilling',
+  'الاختبار (Testing)': 'Testing',
+};
+
+function normalizeRestoredProject(proj: ProjectState): ProjectState {
+  const migratedStatuses = proj.statuses.map((st) => ({
+    ...st,
+    name: LEGACY_STATUS_NAME_MAP[st.name] ?? st.name,
+  }));
+  const migratedName =
+    proj.meta.projectName === 'مشروع شبكة المواسير'
+      ? 'Infrastructure Network Project'
+      : proj.meta.projectName;
+  return {
+    ...proj,
+    meta: { ...proj.meta, projectName: migratedName },
+    statuses: migratedStatuses,
+    layerKeywordSettings: proj.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
+  };
+}
+
 function createEmptyProject(): ProjectState {
   return {
     version: 1,
     meta: {
-      projectName: 'مشروع شبكة المواسير',
+      projectName: 'Infrastructure Network Project',
       projectCode: '',
       clientName: '',
       contractorName: '',
@@ -115,20 +140,14 @@ export function App() {
       const idbProj = await loadProjectFromIndexedDb();
       if (!active) return;
       if (idbProj) {
-        setProject({
-          ...idbProj,
-          layerKeywordSettings: idbProj.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
-        });
+        setProject(normalizeRestoredProject(idbProj));
       } else {
         try {
           const legacy = localStorage.getItem(LOCAL_STORAGE_KEY);
           if (legacy) {
             const parsed = JSON.parse(legacy) as ProjectState;
             if (parsed && Array.isArray(parsed.elements) && Array.isArray(parsed.statuses)) {
-              setProject({
-                ...parsed,
-                layerKeywordSettings: parsed.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
-              });
+              setProject(normalizeRestoredProject(parsed));
             }
           }
         } catch {
@@ -178,7 +197,7 @@ export function App() {
     return () => clearTimeout(timer);
   }, [project, hydrated]);
 
-  const unitShortLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'م';
+  const unitShortLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'm';
 
   const summary = useMemo(
     () =>
@@ -206,12 +225,12 @@ export function App() {
       const parsed = parseDxfString(content, defaultStatus, kwSettings);
 
       if (parsed.elements.length === 0) {
-        showToast('لم يتم العثور على عناصر خطية (LINE/POLYLINE/ARC) داخل ملف DXF.');
+        showToast('No linear geometry entities (LINE/POLYLINE/ARC) found in this DXF file.');
         return;
       }
 
       const unitMeta = DRAWING_UNITS[parsed.detectedUnit] ?? DRAWING_UNITS.m;
-      const baseTitle = fileName.replace(/\.dxf$/i, '') || 'شبكة مواسير';
+      const baseTitle = fileName.replace(/\.dxf$/i, '') || 'Infrastructure Network Project';
 
       setProject((prev) => ({
         ...prev,
@@ -232,16 +251,16 @@ export function App() {
       setSelectedIds(new Set());
       setFitNonce((n) => n + 1);
       showToast(
-        `تم استيراد ${parsed.elements.length.toLocaleString('en-US')} عنصر (${Object.keys(parsed.layers).length} طبقات) بنجاح`
+        `Imported ${parsed.elements.length.toLocaleString('en-US')} elements across ${Object.keys(parsed.layers).length} layers`
       );
     },
-    [project.statuses, showToast]
+    [project.statuses, project.layerKeywordSettings, showToast]
   );
 
   const handleDxfFile = useCallback(
     (file: File) => {
       if (!file.name.toLowerCase().endsWith('.dxf')) {
-        showToast('الرجاء اختيار ملف بصيغة .dxf فقط');
+        showToast('Please select a valid .dxf file.');
         return;
       }
       const reader = new FileReader();
@@ -270,12 +289,15 @@ export function App() {
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const safeName = (project.meta.projectName || 'pipe-project').replace(/[\\/:*?"<>|]/g, '_');
+    const safeName = (project.meta.projectName || 'project')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .toLowerCase()
+      .replace(/\s+/g, '-');
     a.href = url;
-    a.download = `${safeName}.json`;
+    a.download = `infrastructure-tracker-${safeName}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('تم حفظ ملف المشروع (.json) على جهازك');
+    showToast('Project file (.json) saved.');
   };
 
   const handleOpenProjectJson = (file: File) => {
@@ -284,20 +306,18 @@ export function App() {
       try {
         const parsed = JSON.parse(String(reader.result)) as ProjectState;
         if (!parsed || !Array.isArray(parsed.elements) || !Array.isArray(parsed.statuses)) {
-          throw new Error('صيغة ملف المشروع غير صالحة');
+          throw new Error('Invalid project JSON format');
         }
-        setProject({
-          ...parsed,
-          layerKeywordSettings: parsed.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
-        });
-        if (parsed.layerKeywordSettings) {
-          saveKeywordSettingsToStorage(parsed.layerKeywordSettings);
+        const normalized = normalizeRestoredProject(parsed);
+        setProject(normalized);
+        if (normalized.layerKeywordSettings) {
+          saveKeywordSettingsToStorage(normalized.layerKeywordSettings);
         }
         setSelectedIds(new Set());
         setFitNonce((n) => n + 1);
-        showToast(`تم استعادة المشروع "${parsed.meta.projectName}" بنجاح`);
+        showToast(`Restored project "${normalized.meta.projectName}".`);
       } catch {
-        showToast('تعذر قراءة ملف المشروع JSON. تأكد من سلامة الملف.');
+        showToast('Could not read JSON project file. Please verify the file format.');
       }
     };
     reader.readAsText(file);
@@ -344,7 +364,7 @@ export function App() {
         return next;
       }),
     }));
-    showToast('تم تحديث بيانات الخطوط المحددة');
+    showToast('Updated properties for selected lines.');
   };
 
   const handleToggleLayerVisible = (layerName: string) => {
@@ -442,7 +462,7 @@ export function App() {
         excludeKeywords: [...DEFAULT_LAYER_KEYWORD_SETTINGS.excludeKeywords],
       },
     }));
-    showToast('تمت استعادة الكلمات المفتاحية الافتراضية');
+    showToast('Default layer keywords restored.');
   };
 
   const handleApplyKeywordSort = () => {
@@ -456,7 +476,7 @@ export function App() {
     }));
     setSelectedIds(new Set());
     setFitNonce((n) => n + 1);
-    showToast(`تم تطبيق الفرز: ${pipeLayerCount} طبقة مواسير • ${refLayerCount} طبقة مرجع`);
+    showToast(`Sorting applied: ${pipeLayerCount} pipe layers • ${refLayerCount} reference layers`);
   };
 
   const handleIsolateLayer = (layerName: string) => {
@@ -473,7 +493,7 @@ export function App() {
       return { ...prev, layers: next };
     });
     setFitNonce((n) => n + 1);
-    showToast(`تم عزل الطبقة "${layerName}" وملاءمة العرض`);
+    showToast(`Isolated layer "${layerName}" and fitted to screen.`);
   };
 
   const handleShowAllLayers = () => {
@@ -572,29 +592,30 @@ export function App() {
       {/* Top Navbar */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 shadow-sm z-20">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white font-extrabold shadow-sm shrink-0">
-            DXF
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white font-extrabold text-xs tracking-tight shadow-sm shrink-0">
+            ITA
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                Infrastructure Tracker App
+              </span>
+              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">|</span>
               <input
                 type="text"
                 value={project.meta.projectName}
                 onChange={(e) => handleUpdateProjectMeta({ projectName: e.target.value })}
-                aria-label="اسم المشروع"
-                className="bg-transparent font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-1 -mr-1 truncate max-w-[220px] sm:max-w-[300px]"
+                aria-label="Project Name"
+                className="bg-transparent font-semibold text-xs sm:text-sm text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-1.5 py-0.5 truncate max-w-[180px] sm:max-w-[260px]"
               />
               {project.meta.fileName && (
-                <span
-                  dir="ltr"
-                  className="hidden md:inline-block rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300"
-                >
+                <span className="hidden lg:inline-block rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
                   {project.meta.fileName}
                 </span>
               )}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              متابع الموقف التنفيذي لشبكات المواسير • حفظ تلقائي محلي
+              Pipe Network Execution Status Tracker for DXF Drawings • Auto-saved locally
             </div>
           </div>
         </div>
@@ -603,7 +624,7 @@ export function App() {
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-bold text-white dark:text-slate-900 hover:opacity-90 transition">
             <Upload className="h-3.5 w-3.5" />
-            استيراد DXF
+            Import DXF
             <input
               type="file"
               accept=".dxf"
@@ -619,17 +640,17 @@ export function App() {
           <button
             type="button"
             onClick={handleLoadSample}
-            title="تحميل شبكة مواسير تجريبية جاهزة للاختبار"
+            title="Load a sample pipe network DXF for testing"
             className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            <span className="hidden sm:inline">عينة تجريبية</span>
+            <span className="hidden sm:inline">Sample DXF</span>
           </button>
 
           <select
             value={project.meta.drawingUnit}
             onChange={(e) => handleUnitChange(e.target.value as DrawingUnit)}
-            title="وحدة رسم ملف DXF"
+            title="DXF Drawing Units"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
           >
             {Object.entries(DRAWING_UNITS).map(([key, val]) => (
@@ -643,19 +664,19 @@ export function App() {
             type="button"
             onClick={handleSaveProjectJson}
             disabled={project.elements.length === 0}
-            title="حفظ المشروع كملف JSON"
+            title="Save Project as JSON"
             className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 transition"
           >
             <Save className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">حفظ JSON</span>
+            <span className="hidden lg:inline">Save JSON</span>
           </button>
 
           <label
-            title="فتح مشروع محفوظ بصيغة JSON"
+            title="Open Saved JSON Project"
             className="cursor-pointer inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">فتح JSON</span>
+            <span className="hidden lg:inline">Open JSON</span>
             <input
               type="file"
               accept=".json"
@@ -671,11 +692,11 @@ export function App() {
           <button
             type="button"
             onClick={() => setStatusModalOpen(true)}
-            title="إعدادات الحالات والألوان"
+            title="Status & Color Settings"
             className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
           >
             <Settings2 className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">الحالات</span>
+            <span className="hidden xl:inline">Statuses</span>
           </button>
 
           <button
@@ -685,13 +706,13 @@ export function App() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-40 transition shadow-sm"
           >
             <FileDown className="h-4 w-4" />
-            تصدير PDF والتقرير
+            Export PDF & Report
           </button>
 
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
-            title={darkMode ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن'}
+            title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
           >
             {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
@@ -699,10 +720,9 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* Main Content (LTR: Sidebar Left, Canvas Right) */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar (RTL Right) */}
-        <aside className="w-80 lg:w-96 shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col overflow-hidden">
+        <aside className="w-80 lg:w-96 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col overflow-hidden">
           <div className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 p-1 gap-1">
             <button
               type="button"
@@ -714,7 +734,7 @@ export function App() {
               }`}
             >
               <PieChart className="h-3.5 w-3.5" />
-              التحكم والإحصاء
+              Overview
             </button>
             <button
               type="button"
@@ -726,7 +746,7 @@ export function App() {
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              الطبقات
+              Layers
             </button>
             <button
               type="button"
@@ -738,7 +758,7 @@ export function App() {
               }`}
             >
               <List className="h-3.5 w-3.5" />
-              جدول الخطوط
+              Pipe Schedule
             </button>
           </div>
 
@@ -829,18 +849,18 @@ export function App() {
 
           {/* Quick Floating Legend */}
           {project.elements.length > 0 && (
-            <div className="pointer-events-auto absolute top-3 left-3 hidden xl:flex flex-col gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-2.5 shadow-lg backdrop-blur max-w-[230px]">
+            <div className="pointer-events-auto absolute top-3 right-3 hidden xl:flex flex-col gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-2.5 shadow-lg backdrop-blur max-w-[230px]">
               <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-slate-200">
                 <span className="flex items-center gap-1">
                   <FileText className="h-3.5 w-3.5 text-blue-500" />
-                  مفتاح الحالات
+                  Status Legend
                 </span>
                 <button
                   type="button"
                   onClick={() => setStatusModalOpen(true)}
                   className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  تعديل
+                  Edit
                 </button>
               </div>
               <div className="space-y-1">
@@ -854,10 +874,10 @@ export function App() {
                     }}
                     title={
                       selectedIds.size > 0
-                        ? `تطبيق حالة "${st.name}" على الخطوط المحددة`
-                        : `تحديد جميع خطوط "${st.name}"`
+                        ? `Assign "${st.name}" to selected lines`
+                        : `Select all "${st.name}" lines`
                     }
-                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] hover:bg-slate-100 dark:hover:bg-slate-800 transition text-right"
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] hover:bg-slate-100 dark:hover:bg-slate-800 transition text-left"
                   >
                     <span className="flex items-center gap-1.5 truncate">
                       <span

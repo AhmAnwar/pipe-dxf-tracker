@@ -31,8 +31,8 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
   if (selectedElements.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 text-center text-xs text-slate-500 dark:text-slate-400">
-        انقر على أي خط مواسير على اللوحة أو اسحب مربع تحديد لتغيير حالته التنفيذية وإضافة
-        البيانات والملاحظات.
+        Click any pipe line on the canvas or drag a selection box to update its execution status,
+        diameter, and field notes.
       </div>
     );
   }
@@ -48,7 +48,9 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
     <div className="space-y-3 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/40 dark:bg-blue-950/20 p-3">
       <div className="flex items-center justify-between">
         <div className="text-xs font-bold text-blue-900 dark:text-blue-200">
-          {single ? `الخط المحدد: ${single.code || single.id}` : `تم تحديد ${selectedElements.length} خطوط`}
+          {single
+            ? `Selected Line: ${single.code || single.id}`
+            : `${selectedElements.length.toLocaleString('en-US')} Lines Selected`}
         </div>
         <div className="rounded-lg bg-white dark:bg-slate-900 px-2 py-0.5 text-xs font-bold text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
           {totalSelectedLen.toFixed(2)} {unitShortLabel}
@@ -57,15 +59,15 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
 
       {single && (
         <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-          <span>النوع: {single.type}</span>
-          <span>الطبقة: {single.layer}</span>
+          <span>Type: {single.type}</span>
+          <span>Layer: {single.layer}</span>
         </div>
       )}
 
       {/* Status selector buttons */}
       <div className="space-y-1.5">
         <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-          تعيين الحالة التنفيذية:
+          Assign Execution Status:
         </div>
         <div className="grid grid-cols-1 gap-1.5">
           {statuses.map((st) => {
@@ -88,7 +90,9 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
                   />
                   <span className="truncate text-slate-800 dark:text-slate-100">{st.name}</span>
                 </span>
-                {isCurrent && <Check className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />}
+                {isCurrent && (
+                  <Check className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                )}
               </button>
             );
           })}
@@ -100,11 +104,11 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
         <div className="space-y-2 pt-1 border-t border-blue-200/70 dark:border-blue-900/50">
           <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
             <Edit3 className="h-3.5 w-3.5" />
-            بيانات الخط
+            Line Properties
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-[10px] text-slate-500 mb-0.5">كود الخط</label>
+              <label className="block text-[10px] text-slate-500 mb-0.5">Line Code</label>
               <input
                 type="text"
                 value={single.code}
@@ -113,7 +117,9 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[10px] text-slate-500 mb-0.5">القطر (مثال DN300)</label>
+              <label className="block text-[10px] text-slate-500 mb-0.5">
+                Diameter (e.g. DN300)
+              </label>
               <input
                 type="text"
                 value={single.diameter}
@@ -124,12 +130,12 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
             </div>
           </div>
           <div>
-            <label className="block text-[10px] text-slate-500 mb-0.5">ملاحظات تنفيذية</label>
+            <label className="block text-[10px] text-slate-500 mb-0.5">Field Notes</label>
             <textarea
               rows={2}
               value={single.notes}
               onChange={(e) => onUpdateSingleMeta(single.id, { notes: e.target.value })}
-              placeholder="ملاحظات الموقع، العوائق، تاريخ الاختبار..."
+              placeholder="Site remarks, obstructions, test date..."
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-900 dark:text-slate-100 resize-none"
             />
           </div>
@@ -138,21 +144,21 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
         <div className="space-y-2 pt-1 border-t border-blue-200/70 dark:border-blue-900/50">
           <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
             <Hash className="h-3.5 w-3.5" />
-            تعديل جماعي للخطوط المحددة
+            Batch Edit Selected Lines
           </div>
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
               value={batchDiameter}
               onChange={(e) => setBatchDiameter(e.target.value)}
-              placeholder="توحيد القطر (DN200)"
+              placeholder="Set diameter (DN200)"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs"
             />
             <input
               type="text"
               value={batchPrefix}
               onChange={(e) => setBatchPrefix(e.target.value)}
-              placeholder="ترقيم تلقائي (مثال: M-)"
+              placeholder="Auto-number prefix (M-)"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs"
             />
           </div>
@@ -160,7 +166,7 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
             type="text"
             value={batchNotes}
             onChange={(e) => setBatchNotes(e.target.value)}
-            placeholder="ملاحظة مشتركة لكافة الخطوط المحددة..."
+            placeholder="Shared notes for selected lines..."
             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs"
           />
           <button
@@ -177,7 +183,7 @@ export const SelectionInspector: React.FC<SelectionInspectorProps> = ({
             }}
             className="w-full rounded-lg bg-blue-600 py-1.5 text-xs font-bold text-white hover:bg-blue-700 transition"
           >
-            تطبيق البيانات على {selectedElements.length} خطوط
+            Apply to {selectedElements.length.toLocaleString('en-US')} Lines
           </button>
         </div>
       )}

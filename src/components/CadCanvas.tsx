@@ -124,7 +124,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     });
   }, [elements, layers]);
 
-  // Spatial index for fast hover & box selection across 44,000+ elements
   const spatialGrid = useMemo(
     () => new SpatialGrid(selectableElements, bounds),
     [selectableElements, bounds]
@@ -152,7 +151,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Auto-fit when loading new bounds, resizing from empty, or when parent triggers fitNonce
   const boundsKey = `${bounds.minX.toFixed(3)}_${bounds.minY.toFixed(3)}_${bounds.maxX.toFixed(3)}_${bounds.maxY.toFixed(3)}`;
   const hasValidSize = size.width > 50 && size.height > 50;
   useEffect(() => {
@@ -169,7 +167,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     }
   }, [view, size, viewRefOut]);
 
-  // High-performance batched canvas rendering with viewport culling
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -181,7 +178,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Background
     ctx.fillStyle = darkMode ? '#0B1120' : '#F8FAFC';
     ctx.fillRect(0, 0, size.width, size.height);
 
@@ -191,7 +187,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     const vcx = view.cx;
     const vcy = view.cy;
 
-    // World viewport bounds (+15px margin)
     const marginW = 15 / zoom;
     const viewMinX = vcx - halfW / zoom - marginW;
     const viewMaxX = vcx + halfW / zoom + marginW;
@@ -223,7 +218,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       ctx.stroke();
     }
 
-    // 2) Batch Reference Layers by color (thin muted background geometry)
+    // 2) Batch Reference & Pipe Elements
     const refBuckets = new Map<string, PipeElement[]>();
     const pipeBuckets = new Map<string, PipeElement[]>();
     const specialPipes: PipeElement[] = [];
@@ -234,7 +229,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       const lyr = layers[el.layer];
       if (lyr && !lyr.visible) continue;
 
-      // Viewport culling
       const bb = el.bbox;
       if (
         bb.maxX < viewMinX ||
@@ -271,7 +265,6 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       bucket.push(el);
     }
 
-    // Render Reference Layers batched in safe GPU chunks
     if (refBuckets.size > 0) {
       ctx.save();
       ctx.globalAlpha = darkMode ? 0.32 : 0.42;
@@ -311,7 +304,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       ctx.restore();
     }
 
-    // 3) Annotations (CIRCLE, TEXT, MTEXT) culled to viewport & capped
+    // 3) Annotations
     let drawnTexts = 0;
     for (let i = 0; i < annotations.length; i++) {
       const ann = annotations[i];
@@ -357,8 +350,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       }
     }
 
-    // 4) Render Pipe Network Batched by Status Color in safe GPU chunks (<= 4000 segments per stroke)
-    // Prevents Skia/ANGLE/Direct3D GPU path vertex buffer overflow on 100k+ entity DXFs.
+    // 4) Pipe Network Batched by Status Color
     const pipeWidth =
       visiblePipeCount > 25000
         ? 1.7
@@ -407,7 +399,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     }
     ctx.restore();
 
-    // 5) Render Selected & Hovered Pipe Elements on top
+    // 5) Selected & Hovered Elements
     for (let i = 0; i < specialPipes.length; i++) {
       const el = specialPipes[i];
       const isSelected = selectedIds.has(el.id);
@@ -462,7 +454,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       ctx.restore();
     }
 
-    // 6) Smart Code Labels (only when <= 80 pipes are visible in viewport so large networks aren't buried!)
+    // 6) Smart Code Labels
     if (showLabels && visiblePipeCount <= 80) {
       ctx.save();
       ctx.font = '600 10.5px Cairo, sans-serif';
@@ -732,19 +724,19 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
               <Upload className="h-8 w-8" />
             </div>
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">
-              اسحب وأفلت ملف DXF هنا للبدء
+              Drag & Drop a DXF File Here to Get Started
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-6 leading-relaxed">
-              يدعم التطبيق تحليل عناصر الرسم الهندسي{' '}
+              Supports CAD entities{' '}
               <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
                 LINE, LWPOLYLINE, POLYLINE, ARC
               </span>{' '}
-              بما في ذلك الإحداثيات الكبيرة (UTM) وحساب الأطوال وإدارة الطبقات.
+              including large survey/UTM coordinates, automatic length calculation, and keyword-based layer sorting.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <label className="cursor-pointer inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 transition shadow-sm">
                 <Upload className="h-4 w-4" />
-                اختيار ملف DXF من جهازك
+                Choose DXF File
                 <input
                   type="file"
                   accept=".dxf"
@@ -761,7 +753,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
                 onClick={onLoadSample}
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
               >
-                تحميل شبكة تجريبية (Sample DXF)
+                Load Sample Network (DXF)
               </button>
             </div>
           </div>
@@ -791,11 +783,11 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
           />
 
           {/* Floating CAD Toolbar */}
-          <div className="absolute top-3 right-3 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-lg backdrop-blur">
+          <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-lg backdrop-blur">
             <button
               type="button"
               onClick={() => setToolMode('select')}
-              title="أداة التحديد (نقر أو سحب مربع)"
+              title="Select Tool (Click or Drag Box)"
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                 toolMode === 'select'
                   ? 'bg-blue-600 text-white'
@@ -803,12 +795,12 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
               }`}
             >
               <MousePointer className="h-3.5 w-3.5" />
-              تحديد
+              Select
             </button>
             <button
               type="button"
               onClick={() => setToolMode('pan')}
-              title="أداة التحريك (Pan)"
+              title="Pan Tool"
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                 toolMode === 'pan'
                   ? 'bg-blue-600 text-white'
@@ -816,7 +808,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
               }`}
             >
               <Hand className="h-3.5 w-3.5" />
-              تحريك
+              Pan
             </button>
 
             <div className="mx-1 h-5 w-px bg-slate-200 dark:bg-slate-700" />
@@ -824,7 +816,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
             <button
               type="button"
               onClick={() => zoomBy(1.3)}
-              title="تكبير (Zoom In)"
+              title="Zoom In"
               className="rounded-lg p-1.5 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <ZoomIn className="h-4 w-4" />
@@ -832,7 +824,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
             <button
               type="button"
               onClick={() => zoomBy(1 / 1.3)}
-              title="تصغير (Zoom Out)"
+              title="Zoom Out"
               className="rounded-lg p-1.5 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <ZoomOut className="h-4 w-4" />
@@ -840,11 +832,11 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
             <button
               type="button"
               onClick={handleFit}
-              title="ملاءمة الشاشة (Fit to Screen)"
+              title="Fit to Screen"
               className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Maximize2 className="h-3.5 w-3.5" />
-              ملاءمة
+              Fit
             </button>
 
             <div className="mx-1 h-5 w-px bg-slate-200 dark:bg-slate-700" />
@@ -852,7 +844,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
             <button
               type="button"
               onClick={() => setShowGrid((v) => !v)}
-              title="إظهار / إخفاء الشبكة"
+              title="Toggle Grid"
               className={`rounded-lg p-1.5 transition ${
                 showGrid
                   ? 'bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-white'
@@ -864,7 +856,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
             <button
               type="button"
               onClick={() => setShowLabels((v) => !v)}
-              title="إظهار / إخفاء أكواد الخطوط (تظهر تلقائيًا عند التقريب)"
+              title="Toggle Line Labels (auto-shown when zoomed in)"
               className={`rounded-lg p-1.5 transition ${
                 showLabels
                   ? 'bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-white'
@@ -879,28 +871,28 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
             <button
               type="button"
               onClick={selectAllVisible}
-              title="تحديد كافة خطوط الشبكة الظاهرة"
+              title="Select All Visible Pipe Lines"
               className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <CheckSquare className="h-3.5 w-3.5" />
-              تحديد الكل
+              Select All
             </button>
             {selectedIds.size > 0 && (
               <button
                 type="button"
                 onClick={() => onSelectChange(new Set())}
-                title="إلغاء التحديد"
+                title="Clear Selection"
                 className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
               >
                 <XSquare className="h-3.5 w-3.5" />
-                إلغاء ({selectedIds.size})
+                Clear ({selectedIds.size})
               </button>
             )}
           </div>
 
           {/* Hover info pill */}
           {hoveredElement && (
-            <div className="pointer-events-none absolute top-16 right-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+            <div className="pointer-events-none absolute top-16 left-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
               <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
                 <span
                   className="inline-block h-2.5 w-2.5 rounded-full"
@@ -915,32 +907,32 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
               </div>
               <div className="mt-1 flex items-center gap-3 text-slate-600 dark:text-slate-300">
                 <span>
-                  الطول:{' '}
+                  Length:{' '}
                   <strong>
                     {(hoveredElement.lengthRaw * unitScaleToMeters).toFixed(2)} {unitShortLabel}
                   </strong>
                 </span>
-                <span>الطبقة: {hoveredElement.layer}</span>
-                {hoveredElement.diameter && <span>القطر: {hoveredElement.diameter}</span>}
+                <span>Layer: {hoveredElement.layer}</span>
+                {hoveredElement.diameter && <span>Dia: {hoveredElement.diameter}</span>}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                الحالة: {statusMap.get(hoveredElement.statusId)?.name ?? 'غير محدد'}
+                Status: {statusMap.get(hoveredElement.statusId)?.name ?? 'Not Started'}
               </div>
             </div>
           )}
 
           {/* Bottom status bar */}
-          <div className="pointer-events-none absolute bottom-3 right-3 left-3 flex items-center justify-between text-[11px]">
+          <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px]">
             <div className="flex items-center gap-3 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 px-3 py-1.5 text-slate-600 dark:text-slate-300 shadow-sm backdrop-blur">
-              <span className="flex items-center gap-1 font-mono" dir="ltr">
+              <span className="flex items-center gap-1 font-mono">
                 <Crosshair className="h-3.5 w-3.5 text-blue-500" />
                 {`X: ${displayCoordX.toFixed(2)}, Y: ${displayCoordY.toFixed(2)}`}
               </span>
               <span className="text-slate-300 dark:text-slate-700">|</span>
               <span>
-                تلميح: اسحب مربعًا لتحديد عدة خطوط • اضغط{' '}
-                <kbd className="rounded bg-slate-100 dark:bg-slate-800 px-1">Shift</kbd> للإضافة •
-                الزر الأوسط/الأيمن للتحريك
+                Tip: Drag a box to multi-select • Hold{' '}
+                <kbd className="rounded bg-slate-100 dark:bg-slate-800 px-1">Shift</kbd> to add •
+                Middle/Right-drag to pan
               </span>
             </div>
           </div>
@@ -950,7 +942,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       {isDragOverFile && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-blue-600/20 backdrop-blur-[2px] border-4 border-dashed border-blue-500">
           <div className="rounded-2xl bg-white dark:bg-slate-900 px-6 py-4 text-base font-bold text-blue-600 dark:text-blue-400 shadow-xl">
-            أفلت ملف DXF لتحميل الشبكة الهندسية
+            Drop DXF File to Load Network
           </div>
         </div>
       )}

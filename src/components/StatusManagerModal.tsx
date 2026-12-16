@@ -55,7 +55,7 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
           <div className="flex items-center gap-2">
             <Settings2 className="h-5 w-5 text-blue-600 dark:text-blue-400" />
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              إدارة حالات التنفيذ والألوان
+              Manage Execution Statuses & Colors
             </h2>
           </div>
           <button
@@ -69,8 +69,8 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
 
         <div className="max-h-[65vh] overflow-y-auto p-5 space-y-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            يمكنك تعديل اسم أو لون أي حالة تنفيذية وسيتم تحديث ألوان الخطوط على اللوحة فورًا،
-            كما يمكنك إضافة حالات مخصصة جديدة أو حذف الحالات الإضافية.
+            Edit any status name or color to update line colors on the drawing immediately, or add
+            custom execution statuses as needed.
           </p>
 
           <div className="space-y-2">
@@ -84,7 +84,7 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
                   value={st.color}
                   onChange={(e) => onUpdateStatus(st.id, { color: e.target.value })}
                   className="h-9 w-11 cursor-pointer rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-0.5 shrink-0"
-                  title="اختيار اللون"
+                  title="Pick Color"
                 />
                 <input
                   type="text"
@@ -97,13 +97,13 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
                 </span>
                 {st.isDefaultUnstarted ? (
                   <span className="rounded-md bg-slate-200 dark:bg-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
-                    افتراضي
+                    Default
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => onDeleteStatus(st.id)}
-                    title="حذف الحالة (ستُعاد خطوطها للحالة الافتراضية)"
+                    title="Delete status (lines will revert to Not Started)"
                     className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 shrink-0"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -118,7 +118,7 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
             className="rounded-xl border border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20 p-3.5 space-y-3"
           >
             <h3 className="text-xs font-bold text-blue-800 dark:text-blue-300">
-              إضافة حالة تنفيذ جديدة
+              Add New Custom Status
             </h3>
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -131,7 +131,7 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="مثال: توريد، تعليق / عوائق، تسليم ابتدائي..."
+                placeholder="e.g. Material Supply, On Hold, Handover..."
                 className="flex-1 min-w-[180px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
               />
               <button
@@ -139,11 +139,11 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 transition"
               >
                 <Plus className="h-4 w-4" />
-                إضافة
+                Add
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-slate-500 ml-1">ألوان مقترحة:</span>
+              <span className="text-[11px] text-slate-500 mr-1">Suggested colors:</span>
               {PRESET_COLORS.map((c) => (
                 <button
                   key={c}
@@ -171,14 +171,14 @@ export const StatusManagerModal: React.FC<StatusManagerModalProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            استعادة الحالات الافتراضية
+            Restore Defaults
           </button>
           <button
             type="button"
             onClick={onClose}
             className="rounded-xl bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:opacity-90"
           >
-            تم
+            Done
           </button>
         </div>
       </div>

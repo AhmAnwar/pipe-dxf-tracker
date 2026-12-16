@@ -33,14 +33,13 @@ export async function generateExecutivePdf(
   summary: DashboardSummary,
   config: PdfExportConfig
 ): Promise<void> {
-  const unitLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'م';
-  const dateStr = new Date().toLocaleDateString('ar-EG', {
+  const unitLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'm';
+  const dateStr = new Date().toLocaleDateString('en-US', {
     year: 'numeric',
-    month: 'long',
+    month: 'short',
     day: 'numeric',
   });
 
-  // Render high-res colored CAD drawing first
   const drawingDataUrl = renderCadDrawingToDataUrl(project, {
     scope: config.drawingScope,
     viewport: config.viewport,
@@ -49,14 +48,13 @@ export async function generateExecutivePdf(
     height: 1320,
   });
 
-  // Hidden offscreen staging container with explicit hex styling & Cairo font
   const stage = document.createElement('div');
   stage.style.position = 'fixed';
   stage.style.left = '-10000px';
   stage.style.top = '0';
   stage.style.zIndex = '-1';
   stage.style.fontFamily = '"Cairo", "Segoe UI", Tahoma, Arial, sans-serif';
-  stage.setAttribute('dir', 'rtl');
+  stage.setAttribute('dir', 'ltr');
   document.body.appendChild(stage);
 
   try {
@@ -79,40 +77,44 @@ export async function generateExecutivePdf(
 
     // --- PAGE 1: Executive Summary Report ---
     const page1 = document.createElement('div');
-    page1.style.width = '794px'; // A4 portrait at 96dpi
+    page1.style.width = '794px';
     page1.style.minHeight = '1123px';
     page1.style.padding = '34px 38px';
     page1.style.backgroundColor = '#ffffff';
     page1.style.color = '#0f172a';
     page1.style.boxSizing = 'border-box';
+    page1.style.display = 'flex';
+    page1.style.flexDirection = 'column';
     page1.innerHTML = `
-      <div style="border-bottom: 3px solid #1d4ed8; padding-bottom: 14px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: flex-start;">
+      <div style="border-bottom: 3px solid #1d4ed8; padding-bottom: 14px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
         <div>
-          <div style="font-size: 11px; color: #2563eb; font-weight: 700;">تقرير الموقف التنفيذي لشبكات المواسير</div>
+          <div style="font-size: 11px; color: #2563eb; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase;">
+            Infrastructure Tracker App • Executive Progress Report
+          </div>
           <h1 style="margin: 4px 0 0 0; font-size: 22px; font-weight: 800; color: #0f172a;">${escapeHtml(
-            project.meta.projectName || 'مشروع شبكة مواسير'
+            project.meta.projectName || 'Infrastructure Network Project'
           )}</h1>
           <div style="font-size: 12px; color: #475569; margin-top: 4px;">
-            ملف الرسم: <span dir="ltr" style="font-family: monospace;">${escapeHtml(
+            Source DXF: <span style="font-family: monospace;">${escapeHtml(
               project.meta.fileName || '-'
             )}</span>
           </div>
         </div>
-        <div style="text-align: left; font-size: 11.5px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px;">
-          <div><strong>التاريخ:</strong> ${escapeHtml(dateStr)}</div>
+        <div style="text-align: left; font-size: 11.5px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px; min-width: 210px;">
+          <div><strong>Date:</strong> ${escapeHtml(dateStr)}</div>
           ${
             project.meta.projectCode
-              ? `<div><strong>كود المشروع:</strong> ${escapeHtml(project.meta.projectCode)}</div>`
+              ? `<div><strong>Project Code:</strong> ${escapeHtml(project.meta.projectCode)}</div>`
               : ''
           }
           ${
             project.meta.clientName
-              ? `<div><strong>الجهة المالكة:</strong> ${escapeHtml(project.meta.clientName)}</div>`
+              ? `<div><strong>Client:</strong> ${escapeHtml(project.meta.clientName)}</div>`
               : ''
           }
           ${
             project.meta.contractorName
-              ? `<div><strong>المقاول:</strong> ${escapeHtml(project.meta.contractorName)}</div>`
+              ? `<div><strong>Contractor:</strong> ${escapeHtml(project.meta.contractorName)}</div>`
               : ''
           }
         </div>
@@ -120,25 +122,25 @@ export async function generateExecutivePdf(
 
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px;">
         <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;">
-          <div style="font-size: 11px; color: #64748b;">إجمالي أطوال الشبكة</div>
+          <div style="font-size: 11px; color: #64748b;">Total Network Length</div>
           <div style="font-size: 19px; font-weight: 800; color: #0f172a; margin-top: 4px;">${summary.totalLengthMeters.toFixed(
             2
           )} ${escapeHtml(unitLabel)}</div>
         </div>
         <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;">
-          <div style="font-size: 11px; color: #64748b;">إجمالي عدد الخطوط</div>
-          <div style="font-size: 19px; font-weight: 800; color: #0f172a; margin-top: 4px;">${
-            summary.totalCount
-          } خط</div>
+          <div style="font-size: 11px; color: #64748b;">Total Pipe Lines</div>
+          <div style="font-size: 19px; font-weight: 800; color: #0f172a; margin-top: 4px;">${summary.totalCount.toLocaleString(
+            'en-US'
+          )}</div>
         </div>
         <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px;">
-          <div style="font-size: 11px; color: #1d4ed8;">نسبة الإنجاز الكلية</div>
+          <div style="font-size: 11px; color: #1d4ed8;">Overall Progress</div>
           <div style="font-size: 19px; font-weight: 800; color: #1d4ed8; margin-top: 4px;">${summary.startedPercent.toFixed(
             1
           )}%</div>
         </div>
         <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 12px;">
-          <div style="font-size: 11px; color: #15803d;">مكتمل (الاختبار)</div>
+          <div style="font-size: 11px; color: #15803d;">Completed (Testing)</div>
           <div style="font-size: 19px; font-weight: 800; color: #15803d; margin-top: 4px;">${summary.completedPercent.toFixed(
             1
           )}%</div>
@@ -146,18 +148,18 @@ export async function generateExecutivePdf(
       </div>
 
       <h2 style="font-size: 15px; font-weight: 800; margin: 0 0 10px 0; color: #0f172a;">
-        1. الملخص الإحصائي حسب الحالة التنفيذية
+        1. Status Summary Breakdown
       </h2>
       <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 20px;">
         <thead>
           <tr style="background: #0f172a; color: #ffffff;">
-            <th style="padding: 9px 10px; text-align: right; border: 1px solid #334155;">الحالة التنفيذية</th>
-            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155;">عدد الخطوط</th>
-            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155;">إجمالي الطول (${escapeHtml(
+            <th style="padding: 9px 10px; text-align: left; border: 1px solid #334155;">Execution Status</th>
+            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155;">Line Count</th>
+            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155;">Total Length (${escapeHtml(
               unitLabel
             )})</th>
-            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155;">النسبة (%)</th>
-            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155; width: 150px;">مؤشر التقدم</th>
+            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155;">Share (%)</th>
+            <th style="padding: 9px 10px; text-align: center; border: 1px solid #334155; width: 150px;">Progress Bar</th>
           </tr>
         </thead>
         <tbody>
@@ -168,12 +170,12 @@ export async function generateExecutivePdf(
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; font-weight: 700;">
                 <span style="display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: ${
                   st.status.color
-                }; margin-left: 7px; vertical-align: middle;"></span>
+                }; margin-right: 7px; vertical-align: middle;"></span>
                 ${escapeHtml(st.status.name)}
               </td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${
-                st.count
-              }</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${st.count.toLocaleString(
+                'en-US'
+              )}</td>
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-weight: 600;">${st.lengthMeters.toFixed(
                 2
               )}</td>
@@ -192,15 +194,15 @@ export async function generateExecutivePdf(
             )
             .join('')}
           <tr style="background: #eff6ff; font-weight: 800;">
-            <td style="padding: 9px 10px; border: 1px solid #93c5fd;">الإجمالي الكلي</td>
-            <td style="padding: 9px 10px; border: 1px solid #93c5fd; text-align: center;">${
-              summary.totalCount
-            }</td>
+            <td style="padding: 9px 10px; border: 1px solid #93c5fd;">Grand Total</td>
+            <td style="padding: 9px 10px; border: 1px solid #93c5fd; text-align: center;">${summary.totalCount.toLocaleString(
+              'en-US'
+            )}</td>
             <td style="padding: 9px 10px; border: 1px solid #93c5fd; text-align: center;">${summary.totalLengthMeters.toFixed(
               2
             )}</td>
             <td style="padding: 9px 10px; border: 1px solid #93c5fd; text-align: center;">100.0%</td>
-            <td style="padding: 9px 10px; border: 1px solid #93c5fd; text-align: center; font-size: 11px;">منفذ: ${summary.startedPercent.toFixed(
+            <td style="padding: 9px 10px; border: 1px solid #93c5fd; text-align: center; font-size: 11px;">Started: ${summary.startedPercent.toFixed(
               1
             )}%</td>
           </tr>
@@ -208,10 +210,10 @@ export async function generateExecutivePdf(
       </table>
 
       <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; font-size: 11px; color: #64748b;">
-        <span>مهندس المتابعة: ${escapeHtml(project.meta.engineerName || '—')}</span>
-        <span>وحدة القياس المعتمدة: ${escapeHtml(
+        <span>Site Engineer: ${escapeHtml(project.meta.engineerName || '—')}</span>
+        <span>Units: ${escapeHtml(
           DRAWING_UNITS[project.meta.drawingUnit]?.label ?? unitLabel
-        )}</span>
+        )} • Generated by Infrastructure Tracker App</span>
       </div>
     `;
     stage.appendChild(page1);
@@ -225,7 +227,6 @@ export async function generateExecutivePdf(
       const allPipeElements = project.elements.filter(
         (el) => !project.layers[el.layer]?.isReference
       );
-      // Cap detailed PDF rows at 240 (prioritizing updated/active lines) to keep PDF export fast on 40k+ networks
       const MAX_PDF_ROWS = 240;
       const prioritized =
         allPipeElements.length > MAX_PDF_ROWS
@@ -250,30 +251,32 @@ export async function generateExecutivePdf(
         tablePage.innerHTML = `
           <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 12px;">
             <h2 style="margin: 0; font-size: 15px; font-weight: 800;">
-              2. جدول الحصر التفصيلي للخطوط (${c + 1} / ${totalChunks})
+              2. Detailed Pipe Schedule (${c + 1} / ${totalChunks})
             </h2>
-            <span style="font-size: 11px; color: #64748b;">${escapeHtml(
+            <span style="font-size: 11px; color: #64748b;">Infrastructure Tracker App • ${escapeHtml(
               project.meta.projectName
             )} — ${escapeHtml(dateStr)}</span>
           </div>
           ${
             isTruncated && c === 0
-              ? `<div style="margin-bottom: 10px; padding: 7px 10px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 11px; color: #1e40af;">تم عرض أول ${MAX_PDF_ROWS} خط في جدول PDF للحفاظ على سرعة الملف (إجمالي الخطوط: ${allPipeElements.length}). للحصول على الجدول الكامل استخدم تصدير Excel (.xlsx).</div>`
+              ? `<div style="margin-bottom: 10px; padding: 7px 10px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 11px; color: #1e40af;">Showing the first ${MAX_PDF_ROWS} prioritized lines in the PDF schedule (total network lines: ${allPipeElements.length.toLocaleString(
+                  'en-US'
+                )}). Use Excel (.xlsx) export for the complete schedule.</div>`
               : ''
           }
           <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
             <thead>
               <tr style="background: #1e293b; color: #ffffff;">
-                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">م</th>
-                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: right;">كود الخط</th>
-                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">النوع</th>
-                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: right;">الطبقة</th>
-                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">القطر</th>
-                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">الطول (${escapeHtml(
+                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">#</th>
+                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: left;">Line Code</th>
+                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">Type</th>
+                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: left;">Layer</th>
+                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">Dia.</th>
+                <th style="padding: 7px 6px; border: 1px solid #334155; text-align: center;">Length (${escapeHtml(
                   unitLabel
                 )})</th>
-                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: right;">الحالة التنفيذية</th>
-                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: right;">ملاحظات</th>
+                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: left;">Status</th>
+                <th style="padding: 7px 8px; border: 1px solid #334155; text-align: left;">Notes</th>
               </tr>
             </thead>
             <tbody>
@@ -302,8 +305,8 @@ export async function generateExecutivePdf(
                     <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: 700;">
                       <span style="display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: ${
                         st?.color ?? '#9E9E9E'
-                      }; margin-left: 5px; vertical-align: middle;"></span>
-                      ${escapeHtml(st?.name ?? 'غير محدد')}
+                      }; margin-right: 5px; vertical-align: middle;"></span>
+                      ${escapeHtml(st?.name ?? 'Not Started')}
                     </td>
                     <td style="padding: 6px 8px; border: 1px solid #cbd5e1; color: #475569;">${escapeHtml(
                       el.notes || ''
@@ -323,7 +326,7 @@ export async function generateExecutivePdf(
 
     // --- FINAL PAGE (A4 LANDSCAPE): Colored Engineering Drawing + Legend + Title Block ---
     const drawingPage = document.createElement('div');
-    drawingPage.style.width = '1123px'; // A4 landscape at 96dpi
+    drawingPage.style.width = '1123px';
     drawingPage.style.height = '794px';
     drawingPage.style.padding = '22px 26px';
     drawingPage.style.backgroundColor = '#ffffff';
@@ -341,7 +344,7 @@ export async function generateExecutivePdf(
       <div style="margin-top: 12px; border: 2px solid #0f172a; border-radius: 6px; padding: 10px 14px; background: #f8fafc; display: flex; justify-content: space-between; align-items: center; gap: 16px;">
         <div style="flex: 1;">
           <div style="font-size: 11px; font-weight: 800; color: #334155; margin-bottom: 6px;">
-            مفتاح الخريطة التنفيذي (Legend):
+            Execution Status Legend:
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 10px 16px;">
             ${summary.stats
@@ -361,20 +364,23 @@ export async function generateExecutivePdf(
           </div>
         </div>
 
-        <div style="border-right: 2px solid #cbd5e1; padding-right: 14px; min-width: 260px; font-size: 11px;">
+        <div style="border-left: 2px solid #cbd5e1; padding-left: 14px; min-width: 280px; font-size: 11px;">
+          <div style="font-size: 10px; font-weight: 800; color: #2563eb; text-transform: uppercase;">
+            Infrastructure Tracker App
+          </div>
           <div style="font-size: 13px; font-weight: 800; color: #0f172a;">${escapeHtml(
-            project.meta.projectName || 'اللوحة التنفيذية للشبكة'
+            project.meta.projectName || 'Infrastructure Network Drawing'
           )}</div>
           <div style="color: #475569; margin-top: 2px;">
-            نطاق التصدير: <strong>${
-              config.drawingScope === 'viewport' ? 'نطاق العرض المحدد' : 'كامل اللوحة'
-            }</strong> • الإجمالي: <strong>${summary.totalLengthMeters.toFixed(
+            Scope: <strong>${
+              config.drawingScope === 'viewport' ? 'Current Viewport' : 'Full Network'
+            }</strong> • Total: <strong>${summary.totalLengthMeters.toFixed(
       1
     )} ${escapeHtml(unitLabel)}</strong>
           </div>
           <div style="color: #64748b; margin-top: 2px;">
-            التاريخ: ${escapeHtml(dateStr)} ${
-      project.meta.engineerName ? `• م. ${escapeHtml(project.meta.engineerName)}` : ''
+            Date: ${escapeHtml(dateStr)} ${
+      project.meta.engineerName ? `• Eng. ${escapeHtml(project.meta.engineerName)}` : ''
     }
           </div>
         </div>
@@ -386,11 +392,11 @@ export async function generateExecutivePdf(
     addCanvasPage(canvasDraw, 'landscape');
     stage.removeChild(drawingPage);
 
-    const safeName = (project.meta.projectName || 'pipe-network-report').replace(
-      /[\\/:*?"<>|]/g,
-      '_'
-    );
-    pdf.save(`${safeName}-report-drawing.pdf`);
+    const safeName = (project.meta.projectName || 'report')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .toLowerCase()
+      .replace(/\s+/g, '-');
+    pdf.save(`infrastructure-tracker-${safeName}-report.pdf`);
   } finally {
     if (stage.parentNode) {
       stage.parentNode.removeChild(stage);

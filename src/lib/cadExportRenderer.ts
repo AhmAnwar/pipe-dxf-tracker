@@ -310,7 +310,7 @@ export function renderCadDrawingToDataUrl(
     ctx.fillStyle = '#0F172A';
     ctx.font = '700 18px Cairo, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`0 — ${barMeters.toFixed(barMeters < 10 ? 1 : 0)} م`, bx + barPx / 2, by - 14);
+    ctx.fillText(`0 — ${barMeters.toFixed(barMeters < 10 ? 1 : 0)} m`, bx + barPx / 2, by - 14);
     ctx.restore();
   }
 
