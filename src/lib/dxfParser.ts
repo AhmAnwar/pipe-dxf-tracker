@@ -3,9 +3,12 @@ import type {
   BoundingBox,
   DrawingUnit,
   DxfLayer,
+  LayerKeywordSettings,
   PipeElement,
   Point2D,
 } from '../types';
+import { DEFAULT_LAYER_KEYWORD_SETTINGS } from '../constants';
+import { classifyLayerByKeywords } from './layerClassifier';
 
 export interface ParsedDxfResult {
   elements: PipeElement[];
@@ -233,36 +236,6 @@ function cleanDxfText(raw: string): string {
     .trim();
 }
 
-function guessReferenceLayer(layerName: string): boolean {
-  const lower = layerName.toLowerCase();
-  const refKeywords = [
-    'bldg',
-    'building',
-    'road',
-    'street',
-    'curb',
-    'pavement',
-    'text',
-    'anno',
-    'label',
-    'dim',
-    'title',
-    'border',
-    'frame',
-    'grid',
-    'hatch',
-    'tree',
-    'landscape',
-    'مباني',
-    'طرق',
-    'شوارع',
-    'نصوص',
-    'ابعاد',
-    'اطار',
-  ];
-  return refKeywords.some((kw) => lower.includes(kw));
-}
-
 /**
  * Computes outlier-resistant bounding box using IQR (Q1..Q3) fences so stray
  * entities at (0,0) or huge dummy frames (even up to ~20% of entities) don't
@@ -386,7 +359,8 @@ interface RawBlockEntity {
 
 export function parseDxfString(
   rawDxfContent: string,
-  defaultStatusId: string
+  defaultStatusId: string,
+  keywordSettings: LayerKeywordSettings = DEFAULT_LAYER_KEYWORD_SETTINGS
 ): ParsedDxfResult {
   const dxfContent = rawDxfContent.charCodeAt(0) === 0xfeff ? rawDxfContent.slice(1) : rawDxfContent;
   const len = dxfContent.length;
@@ -413,12 +387,15 @@ export function parseDxfString(
     return null;
   };
 
+  const layerZeroClass = classifyLayerByKeywords('0', keywordSettings);
   const layers: Record<string, DxfLayer> = {
     '0': {
       name: '0',
       color: '#64748B',
       visible: true,
-      isReference: false,
+      isReference: layerZeroClass.isReference,
+      classificationSource: layerZeroClass.classificationSource,
+      matchedKeyword: layerZeroClass.matchedKeyword,
       entityCount: 0,
     },
   };
@@ -436,11 +413,14 @@ export function parseDxfString(
   const ensureLayer = (name: string): DxfLayer => {
     const cleanName = name || '0';
     if (!layers[cleanName]) {
+      const cls = classifyLayerByKeywords(cleanName, keywordSettings);
       layers[cleanName] = {
         name: cleanName,
         color: '#64748B',
         visible: true,
-        isReference: guessReferenceLayer(cleanName),
+        isReference: cls.isReference,
+        classificationSource: cls.classificationSource,
+        matchedKeyword: cls.matchedKeyword,
         entityCount: 0,
       };
     }
@@ -481,23 +461,21 @@ export function parseDxfString(
       if (pair.code === 0 && pair.value === 'LAYER') {
         let layerName = '';
         let aci = 7;
-        let flags = 0;
         pair = nextPair();
         while (pair !== null && pair.code !== 0) {
           if (pair.code === 2) layerName = pair.value;
           else if (pair.code === 62) aci = parseInt(pair.value, 10);
-          else if (pair.code === 70) flags = parseInt(pair.value, 10);
           pair = nextPair();
         }
         if (layerName) {
-          const isRef = guessReferenceLayer(layerName);
-          const isOffOrFrozen = aci < 0 || (flags & 1) !== 0;
+          const cls = classifyLayerByKeywords(layerName, keywordSettings);
           layers[layerName] = {
             name: layerName,
             color: aciToHex(aci),
-            // Keep pipe layers visible immediately on import even if frozen/off in CAD table
-            visible: isRef ? !isOffOrFrozen : true,
-            isReference: isRef,
+            visible: true,
+            isReference: cls.isReference,
+            classificationSource: cls.classificationSource,
+            matchedKeyword: cls.matchedKeyword,
             entityCount: layers[layerName]?.entityCount ?? 0,
           };
         }

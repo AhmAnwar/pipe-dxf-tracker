@@ -1,4 +1,4 @@
-import type { DrawingUnit, StatusDefinition } from './types';
+import type { DrawingUnit, LayerKeywordSettings, StatusDefinition } from './types';
 
 export const DEFAULT_STATUSES: StatusDefinition[] = [
   {
@@ -30,6 +30,45 @@ export const DEFAULT_STATUSES: StatusDefinition[] = [
   },
 ];
 
+export const DEFAULT_PIPE_KEYWORDS: string[] = [
+  'PIPE',
+  'NET',
+  'WATER',
+  'SEWER',
+  'FORCE',
+  'MAIN',
+  'IRRIG',
+  'DRAIN',
+  'UPVC',
+  'HDPE',
+  'GRP',
+  'DI',
+  'FF',
+];
+
+export const DEFAULT_EXCLUDE_KEYWORDS: string[] = [
+  'ROAD',
+  'CURB',
+  'BLDG',
+  'BUILD',
+  'TEXT',
+  'DIM',
+  'TITLE',
+  'BORDER',
+  'FRAME',
+  'HATCH',
+  'CONTOUR',
+  'MH',
+  'MANHOLE',
+  'GRID',
+  'AXIS',
+];
+
+export const DEFAULT_LAYER_KEYWORD_SETTINGS: LayerKeywordSettings = {
+  pipeKeywords: [...DEFAULT_PIPE_KEYWORDS],
+  excludeKeywords: [...DEFAULT_EXCLUDE_KEYWORDS],
+};
+
 export const DRAWING_UNITS: Record<
   DrawingUnit,
   { label: string; shortLabel: string; scaleToMeters: number }
@@ -44,4 +83,6 @@ export const DRAWING_UNITS: Record<
 };
 
 export const LOCAL_STORAGE_KEY = 'pipe_dxf_tracker_project_v1';
+export const KEYWORDS_STORAGE_KEY = 'pipe_dxf_tracker_keywords_v1';
+export const LAYER_CLASSIFICATIONS_STORAGE_KEY = 'pipe_dxf_tracker_layer_classifications_v1';
 export const THEME_STORAGE_KEY = 'pipe_dxf_tracker_theme_v1';

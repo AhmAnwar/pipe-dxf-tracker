@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  DEFAULT_LAYER_KEYWORD_SETTINGS,
   DEFAULT_STATUSES,
   DRAWING_UNITS,
   LOCAL_STORAGE_KEY,
@@ -21,6 +22,7 @@ import {
 } from './constants';
 import type {
   DrawingUnit,
+  LayerKeywordSettings,
   PipeElement,
   ProjectMeta,
   ProjectState,
@@ -30,6 +32,12 @@ import { parseDxfString } from './lib/dxfParser';
 import { generateSamplePipeNetworkDxf } from './lib/sampleDxf';
 import { computeDashboardSummary } from './lib/dashboardStats';
 import { loadProjectFromIndexedDb, saveProjectToIndexedDb } from './lib/projectStorage';
+import {
+  applyKeywordClassificationToLayers,
+  loadKeywordSettingsFromStorage,
+  saveKeywordSettingsToStorage,
+  saveLayerClassificationsToStorage,
+} from './lib/layerClassifier';
 import type { ViewTransform } from './lib/cadGeometry';
 import { CadCanvas } from './components/CadCanvas';
 import { DashboardPanel } from './components/DashboardPanel';
@@ -54,6 +62,7 @@ function createEmptyProject(): ProjectState {
       savedAt: new Date().toISOString(),
     },
     originOffset: { x: 0, y: 0 },
+    layerKeywordSettings: loadKeywordSettingsFromStorage(),
     statuses: DEFAULT_STATUSES.map((s) => ({ ...s })),
     layers: {},
     elements: [],
@@ -106,14 +115,20 @@ export function App() {
       const idbProj = await loadProjectFromIndexedDb();
       if (!active) return;
       if (idbProj) {
-        setProject(idbProj);
+        setProject({
+          ...idbProj,
+          layerKeywordSettings: idbProj.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
+        });
       } else {
         try {
           const legacy = localStorage.getItem(LOCAL_STORAGE_KEY);
           if (legacy) {
             const parsed = JSON.parse(legacy) as ProjectState;
             if (parsed && Array.isArray(parsed.elements) && Array.isArray(parsed.statuses)) {
-              setProject(parsed);
+              setProject({
+                ...parsed,
+                layerKeywordSettings: parsed.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
+              });
             }
           }
         } catch {
@@ -139,11 +154,26 @@ export function App() {
     }
   }, [darkMode]);
 
-  // Debounced auto-save to IndexedDB (supports 44,000+ elements without freezing UI)
+  // Sync keyword settings & layer classifications to LocalStorage and auto-save project
+  const activeKeywords = project.layerKeywordSettings ?? DEFAULT_LAYER_KEYWORD_SETTINGS;
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveKeywordSettingsToStorage(activeKeywords);
+  }, [activeKeywords, hydrated]);
+
   useEffect(() => {
     if (!hydrated || project.elements.length === 0) return;
+    saveLayerClassificationsToStorage(project.meta.fileName, project.layers);
     const timer = setTimeout(() => {
       void saveProjectToIndexedDb(project);
+      if (project.elements.length <= 5000) {
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
+        } catch {
+          // ignore quota error
+        }
+      }
     }, 900);
     return () => clearTimeout(timer);
   }, [project, hydrated]);
@@ -172,7 +202,8 @@ export function App() {
         project.statuses.find((s) => s.isDefaultUnstarted)?.id ??
         project.statuses[0]?.id ??
         'unstarted';
-      const parsed = parseDxfString(content, defaultStatus);
+      const kwSettings = project.layerKeywordSettings ?? loadKeywordSettingsFromStorage();
+      const parsed = parseDxfString(content, defaultStatus, kwSettings);
 
       if (parsed.elements.length === 0) {
         showToast('لم يتم العثور على عناصر خطية (LINE/POLYLINE/ARC) داخل ملف DXF.');
@@ -255,7 +286,13 @@ export function App() {
         if (!parsed || !Array.isArray(parsed.elements) || !Array.isArray(parsed.statuses)) {
           throw new Error('صيغة ملف المشروع غير صالحة');
         }
-        setProject(parsed);
+        setProject({
+          ...parsed,
+          layerKeywordSettings: parsed.layerKeywordSettings ?? loadKeywordSettingsFromStorage(),
+        });
+        if (parsed.layerKeywordSettings) {
+          saveKeywordSettingsToStorage(parsed.layerKeywordSettings);
+        }
         setSelectedIds(new Set());
         setFitNonce((n) => n + 1);
         showToast(`تم استعادة المشروع "${parsed.meta.projectName}" بنجاح`);
@@ -318,22 +355,108 @@ export function App() {
         [layerName]: {
           ...prev.layers[layerName],
           visible: !prev.layers[layerName].visible,
+          classificationSource: 'manual',
         },
       },
     }));
   };
 
   const handleToggleLayerReference = (layerName: string) => {
+    setProject((prev) => {
+      const cur = prev.layers[layerName];
+      if (!cur) return prev;
+      const nextIsRef = !cur.visible ? false : !cur.isReference;
+      return {
+        ...prev,
+        layers: {
+          ...prev.layers,
+          [layerName]: {
+            ...cur,
+            isReference: nextIsRef,
+            visible: true,
+            classificationSource: 'manual',
+            matchedKeyword: undefined,
+          },
+        },
+      };
+    });
+  };
+
+  const handleSetLayerExcluded = (layerName: string) => {
+    setProject((prev) => {
+      const cur = prev.layers[layerName];
+      if (!cur) return prev;
+      const makeExcluded = cur.visible;
+      return {
+        ...prev,
+        layers: {
+          ...prev.layers,
+          [layerName]: {
+            ...cur,
+            visible: !makeExcluded,
+            isReference: makeExcluded ? true : cur.isReference,
+            classificationSource: 'manual',
+          },
+        },
+      };
+    });
+  };
+
+  const handleAddKeyword = (kind: 'pipe' | 'exclude', rawKw: string) => {
+    const kw = rawKw.trim().toUpperCase();
+    if (!kw) return;
+    setProject((prev) => {
+      const cur = prev.layerKeywordSettings ?? { ...DEFAULT_LAYER_KEYWORD_SETTINGS };
+      const list = kind === 'pipe' ? cur.pipeKeywords : cur.excludeKeywords;
+      if (list.includes(kw)) return prev;
+      const updated: LayerKeywordSettings = {
+        pipeKeywords: kind === 'pipe' ? [...cur.pipeKeywords, kw] : cur.pipeKeywords,
+        excludeKeywords: kind === 'exclude' ? [...cur.excludeKeywords, kw] : cur.excludeKeywords,
+      };
+      return { ...prev, layerKeywordSettings: updated };
+    });
+  };
+
+  const handleRemoveKeyword = (kind: 'pipe' | 'exclude', kw: string) => {
+    setProject((prev) => {
+      const cur = prev.layerKeywordSettings ?? { ...DEFAULT_LAYER_KEYWORD_SETTINGS };
+      const updated: LayerKeywordSettings = {
+        pipeKeywords:
+          kind === 'pipe'
+            ? cur.pipeKeywords.filter((k) => k !== kw)
+            : cur.pipeKeywords,
+        excludeKeywords:
+          kind === 'exclude'
+            ? cur.excludeKeywords.filter((k) => k !== kw)
+            : cur.excludeKeywords,
+      };
+      return { ...prev, layerKeywordSettings: updated };
+    });
+  };
+
+  const handleResetKeywords = () => {
     setProject((prev) => ({
       ...prev,
-      layers: {
-        ...prev.layers,
-        [layerName]: {
-          ...prev.layers[layerName],
-          isReference: !prev.layers[layerName].isReference,
-        },
+      layerKeywordSettings: {
+        pipeKeywords: [...DEFAULT_LAYER_KEYWORD_SETTINGS.pipeKeywords],
+        excludeKeywords: [...DEFAULT_LAYER_KEYWORD_SETTINGS.excludeKeywords],
       },
     }));
+    showToast('تمت استعادة الكلمات المفتاحية الافتراضية');
+  };
+
+  const handleApplyKeywordSort = () => {
+    const settings = project.layerKeywordSettings ?? DEFAULT_LAYER_KEYWORD_SETTINGS;
+    const updatedLayers = applyKeywordClassificationToLayers(project.layers, settings);
+    const pipeLayerCount = Object.values(updatedLayers).filter((l) => !l.isReference).length;
+    const refLayerCount = Object.values(updatedLayers).filter((l) => l.isReference).length;
+    setProject((prev) => ({
+      ...prev,
+      layers: updatedLayers,
+    }));
+    setSelectedIds(new Set());
+    setFitNonce((n) => n + 1);
+    showToast(`تم تطبيق الفرز: ${pipeLayerCount} طبقة مواسير • ${refLayerCount} طبقة مرجع`);
   };
 
   const handleIsolateLayer = (layerName: string) => {
@@ -344,6 +467,7 @@ export function App() {
           ...next[k],
           visible: k === layerName,
           isReference: k === layerName ? false : next[k].isReference,
+          classificationSource: k === layerName ? 'manual' : next[k].classificationSource,
         };
       }
       return { ...prev, layers: next };
@@ -644,11 +768,17 @@ export function App() {
             {sidebarTab === 'layers' && (
               <LayerPanel
                 layers={project.layers}
+                keywordSettings={activeKeywords}
                 onToggleVisible={handleToggleLayerVisible}
                 onToggleReference={handleToggleLayerReference}
+                onSetExcluded={handleSetLayerExcluded}
                 onIsolateLayer={handleIsolateLayer}
                 onShowAll={handleShowAllLayers}
                 onShowPipesOnly={handleShowPipesOnly}
+                onAddKeyword={handleAddKeyword}
+                onRemoveKeyword={handleRemoveKeyword}
+                onResetKeywords={handleResetKeywords}
+                onApplyKeywordSort={handleApplyKeywordSort}
               />
             )}
 

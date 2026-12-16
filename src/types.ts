@@ -61,12 +61,21 @@ export interface AnnotationEntity {
   color?: string;
 }
 
+export type LayerClassificationSource = 'auto' | 'manual';
+
+export interface LayerKeywordSettings {
+  pipeKeywords: string[];
+  excludeKeywords: string[];
+}
+
 export interface DxfLayer {
   name: string;
   color: string;
   visible: boolean;
   isReference: boolean;
   entityCount: number;
+  classificationSource?: LayerClassificationSource;
+  matchedKeyword?: string;
 }
 
 export type DrawingUnit = 'm' | 'cm' | 'mm' | 'km' | 'ft' | 'in' | 'unit';
@@ -87,6 +96,7 @@ export interface ProjectState {
   version: number;
   meta: ProjectMeta;
   originOffset?: Point2D;
+  layerKeywordSettings?: LayerKeywordSettings;
   statuses: StatusDefinition[];
   layers: Record<string, DxfLayer>;
   elements: PipeElement[];
