@@ -45,14 +45,20 @@ export function fitBoundsToView(
   height: number,
   padding = 48
 ): ViewTransform {
-  const bw = Math.max(1e-3, bounds.maxX - bounds.minX);
-  const bh = Math.max(1e-3, bounds.maxY - bounds.minY);
+  const minX = Number.isFinite(bounds.minX) ? bounds.minX : 0;
+  const maxX = Number.isFinite(bounds.maxX) ? bounds.maxX : 100;
+  const minY = Number.isFinite(bounds.minY) ? bounds.minY : 0;
+  const maxY = Number.isFinite(bounds.maxY) ? bounds.maxY : 100;
+  const bw = Math.max(1e-3, maxX - minX);
+  const bh = Math.max(1e-3, maxY - minY);
   const availW = Math.max(80, width - padding * 2);
   const availH = Math.max(80, height - padding * 2);
   const zoom = Math.min(availW / bw, availH / bh);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
   return {
-    cx: (bounds.minX + bounds.maxX) / 2,
-    cy: (bounds.minY + bounds.maxY) / 2,
+    cx: Number.isFinite(cx) ? cx : 0,
+    cy: Number.isFinite(cy) ? cy : 0,
     zoom: Number.isFinite(zoom) && zoom > 0 ? zoom : 1,
   };
 }
@@ -220,6 +226,14 @@ export class SpatialGrid {
 
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i];
+      if (
+        !Number.isFinite(el.bbox.minX) ||
+        !Number.isFinite(el.bbox.maxX) ||
+        !Number.isFinite(el.bbox.minY) ||
+        !Number.isFinite(el.bbox.maxY)
+      ) {
+        continue;
+      }
       const c0 = Math.floor((el.bbox.minX - this.minX) / this.cellW);
       const c1 = Math.floor((el.bbox.maxX - this.minX) / this.cellW);
       const r0 = Math.floor((el.bbox.minY - this.minY) / this.cellH);

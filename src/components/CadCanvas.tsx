@@ -152,15 +152,16 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Auto-fit when loading new bounds or when parent triggers fitNonce (e.g. isolate layer)
+  // Auto-fit when loading new bounds, resizing from empty, or when parent triggers fitNonce
   const boundsKey = `${bounds.minX.toFixed(3)}_${bounds.minY.toFixed(3)}_${bounds.maxX.toFixed(3)}_${bounds.maxY.toFixed(3)}`;
+  const hasValidSize = size.width > 50 && size.height > 50;
   useEffect(() => {
-    if (elements.length > 0 && size.width > 50 && size.height > 50) {
+    if (elements.length > 0 && hasValidSize) {
       const fitBounds = computeVisibleFitBounds(elements, annotations, layers, bounds);
       setView(fitBoundsToView(fitBounds, size.width, size.height, 48));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boundsKey, elements.length > 0, fitNonce]);
+  }, [boundsKey, elements.length > 0, fitNonce, hasValidSize]);
 
   useEffect(() => {
     if (viewRefOut) {
@@ -270,7 +271,7 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       bucket.push(el);
     }
 
-    // Render Reference Layers batched
+    // Render Reference Layers batched in safe GPU chunks
     if (refBuckets.size > 0) {
       ctx.save();
       ctx.globalAlpha = darkMode ? 0.32 : 0.42;
@@ -280,15 +281,32 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       for (const [color, bucket] of refBuckets) {
         ctx.strokeStyle = color;
         ctx.beginPath();
+        let segsInBatch = 0;
         for (let b = 0; b < bucket.length; b++) {
-          const pts = bucket[b].points;
+          const el = bucket[b];
+          const pts = el.points;
           if (pts.length < 2) continue;
-          ctx.moveTo((pts[0].x - vcx) * zoom + halfW, -(pts[0].y - vcy) * zoom + halfH);
-          for (let k = 1; k < pts.length; k++) {
-            ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+          const x0 = (pts[0].x - vcx) * zoom + halfW;
+          const y0 = -(pts[0].y - vcy) * zoom + halfH;
+          if (!Number.isFinite(x0) || !Number.isFinite(y0)) continue;
+          ctx.moveTo(x0, y0);
+          if (pts.length > 2 && (el.bbox.maxX - el.bbox.minX) * zoom < 2 && (el.bbox.maxY - el.bbox.minY) * zoom < 2) {
+            const last = pts[pts.length - 1];
+            ctx.lineTo((last.x - vcx) * zoom + halfW, -(last.y - vcy) * zoom + halfH);
+            segsInBatch += 1;
+          } else {
+            for (let k = 1; k < pts.length; k++) {
+              ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+              segsInBatch += 1;
+            }
+          }
+          if (segsInBatch >= 4000) {
+            ctx.stroke();
+            ctx.beginPath();
+            segsInBatch = 0;
           }
         }
-        ctx.stroke();
+        if (segsInBatch > 0) ctx.stroke();
       }
       ctx.restore();
     }
@@ -339,17 +357,18 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
       }
     }
 
-    // 4) Render Pipe Network Batched by Status Color
-    // Adaptive stroke width so 44,000 pipes remain crisp & visible at overview zoom
-    // and bold & detailed when zoomed in.
+    // 4) Render Pipe Network Batched by Status Color in safe GPU chunks (<= 4000 segments per stroke)
+    // Prevents Skia/ANGLE/Direct3D GPU path vertex buffer overflow on 100k+ entity DXFs.
     const pipeWidth =
-      visiblePipeCount > 8000
-        ? 1.9
-        : visiblePipeCount > 1500
-          ? 2.4
-          : visiblePipeCount > 250
-            ? 2.9
-            : 3.4;
+      visiblePipeCount > 25000
+        ? 1.7
+        : visiblePipeCount > 8000
+          ? 2.0
+          : visiblePipeCount > 1500
+            ? 2.4
+            : visiblePipeCount > 250
+              ? 2.9
+              : 3.4;
 
     ctx.save();
     ctx.lineJoin = 'round';
@@ -359,15 +378,32 @@ export const CadCanvas: React.FC<CadCanvasProps> = ({
     for (const [color, bucket] of pipeBuckets) {
       ctx.strokeStyle = color;
       ctx.beginPath();
+      let segsInBatch = 0;
       for (let b = 0; b < bucket.length; b++) {
-        const pts = bucket[b].points;
+        const el = bucket[b];
+        const pts = el.points;
         if (pts.length < 2) continue;
-        ctx.moveTo((pts[0].x - vcx) * zoom + halfW, -(pts[0].y - vcy) * zoom + halfH);
-        for (let k = 1; k < pts.length; k++) {
-          ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+        const x0 = (pts[0].x - vcx) * zoom + halfW;
+        const y0 = -(pts[0].y - vcy) * zoom + halfH;
+        if (!Number.isFinite(x0) || !Number.isFinite(y0)) continue;
+        ctx.moveTo(x0, y0);
+        if (pts.length > 2 && (el.bbox.maxX - el.bbox.minX) * zoom < 2 && (el.bbox.maxY - el.bbox.minY) * zoom < 2) {
+          const last = pts[pts.length - 1];
+          ctx.lineTo((last.x - vcx) * zoom + halfW, -(last.y - vcy) * zoom + halfH);
+          segsInBatch += 1;
+        } else {
+          for (let k = 1; k < pts.length; k++) {
+            ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+            segsInBatch += 1;
+          }
+        }
+        if (segsInBatch >= 4000) {
+          ctx.stroke();
+          ctx.beginPath();
+          segsInBatch = 0;
         }
       }
-      ctx.stroke();
+      if (segsInBatch > 0) ctx.stroke();
     }
     ctx.restore();
 

@@ -108,6 +108,10 @@ function computePolylineMidpoint(points: Point2D[], totalLength: number): Point2
   return points[Math.floor(points.length / 2)];
 }
 
+function isFiniteCoord(v: number): boolean {
+  return Number.isFinite(v) && Math.abs(v) < 1e12;
+}
+
 function tessellateBulgeSegment(
   p1: Point2D,
   p2: Point2D,
@@ -116,21 +120,25 @@ function tessellateBulgeSegment(
   const dx = p2.x - p1.x;
   const dy = p2.y - p1.y;
   const chord = Math.hypot(dx, dy);
-  if (chord < 1e-9 || Math.abs(bulge) < 1e-6) {
-    return { pts: [p2], length: chord };
+  if (!Number.isFinite(chord) || chord < 1e-9 || !Number.isFinite(bulge) || Math.abs(bulge) < 1e-6) {
+    return { pts: [p2], length: Number.isFinite(chord) ? chord : 0 };
   }
 
   const theta = 4 * Math.atan(bulge);
   const absTheta = Math.abs(theta);
   const sinHalf = Math.sin(absTheta / 2);
-  if (sinHalf < 1e-9) {
+  if (sinHalf < 1e-6) {
     return { pts: [p2], length: chord };
   }
   const radius = chord / (2 * sinHalf);
   const exactLength = radius * absTheta;
 
   const sagittaSign = bulge > 0 ? 1 : -1;
-  const d = (chord / 2) * (1 / Math.tan(absTheta / 2));
+  const tanHalf = Math.tan(absTheta / 2);
+  if (Math.abs(tanHalf) < 1e-6) {
+    return { pts: [p2], length: chord };
+  }
+  const d = (chord / 2) / tanHalf;
   const mx = (p1.x + p2.x) / 2;
   const my = (p1.y + p2.y) / 2;
   const nx = -dy / chord;
@@ -138,15 +146,21 @@ function tessellateBulgeSegment(
   const cx = mx + sagittaSign * d * nx;
   const cy = my + sagittaSign * d * ny;
 
+  if (!isFiniteCoord(cx) || !isFiniteCoord(cy) || !isFiniteCoord(radius) || !Number.isFinite(exactLength)) {
+    return { pts: [p2], length: chord };
+  }
+
   const startAngle = Math.atan2(p1.y - cy, p1.x - cx);
   const steps = Math.max(6, Math.min(24, Math.ceil((absTheta / (Math.PI * 2)) * 24)));
   const pts: Point2D[] = [];
   for (let i = 1; i <= steps; i++) {
     const angle = startAngle + theta * (i / steps);
-    pts.push({
-      x: cx + radius * Math.cos(angle),
-      y: cy + radius * Math.sin(angle),
-    });
+    const px = cx + radius * Math.cos(angle);
+    const py = cy + radius * Math.sin(angle);
+    if (!isFiniteCoord(px) || !isFiniteCoord(py)) {
+      return { pts: [p2], length: chord };
+    }
+    pts.push({ x: px, y: py });
   }
   return { pts, length: exactLength };
 }
@@ -250,8 +264,9 @@ function guessReferenceLayer(layerName: string): boolean {
 }
 
 /**
- * Computes outlier-resistant bounding box across midpoints/bboxes so stray
- * entities at (0,0) or huge dummy frames don't collapse a UTM pipe network.
+ * Computes outlier-resistant bounding box using IQR (Q1..Q3) fences so stray
+ * entities at (0,0) or huge dummy frames (even up to ~20% of entities) don't
+ * collapse a UTM pipe network.
  */
 export function computeRobustBounds(
   elements: PipeElement[],
@@ -265,7 +280,7 @@ export function computeRobustBounds(
       maxX = -Infinity,
       maxY = -Infinity;
     for (const a of annotations) {
-      if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+      if (!isFiniteCoord(a.x) || !isFiniteCoord(a.y)) continue;
       if (a.x < minX) minX = a.x;
       if (a.y < minY) minY = a.y;
       if (a.x > maxX) maxX = a.x;
@@ -284,10 +299,12 @@ export function computeRobustBounds(
   for (let i = 0; i < source.length; i++) {
     const el = source[i];
     if (
-      !Number.isFinite(el.bbox.minX) ||
-      !Number.isFinite(el.bbox.minY) ||
-      !Number.isFinite(el.bbox.maxX) ||
-      !Number.isFinite(el.bbox.maxY)
+      !isFiniteCoord(el.bbox.minX) ||
+      !isFiniteCoord(el.bbox.minY) ||
+      !isFiniteCoord(el.bbox.maxX) ||
+      !isFiniteCoord(el.bbox.maxY) ||
+      !isFiniteCoord(el.midpoint.x) ||
+      !isFiniteCoord(el.midpoint.y)
     ) {
       continue;
     }
@@ -299,41 +316,40 @@ export function computeRobustBounds(
     ys.push(el.midpoint.y);
   }
 
+  if (xs.length === 0) {
+    return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  }
+
   if (xs.length < 10) {
-    return Number.isFinite(rawMinX)
-      ? { minX: rawMinX, minY: rawMinY, maxX: rawMaxX, maxY: rawMaxY }
-      : { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+    return { minX: rawMinX, minY: rawMinY, maxX: rawMaxX, maxY: rawMaxY };
   }
 
   xs.sort((a, b) => a - b);
   ys.sort((a, b) => a - b);
-  const p02Idx = Math.floor(xs.length * 0.02);
-  const p98Idx = Math.min(xs.length - 1, Math.floor(xs.length * 0.98));
+  const q1Idx = Math.floor(xs.length * 0.25);
+  const q3Idx = Math.min(xs.length - 1, Math.floor(xs.length * 0.75));
 
-  const coreMinX = xs[p02Idx];
-  const coreMaxX = xs[p98Idx];
-  const coreMinY = ys[p02Idx];
-  const coreMaxY = ys[p98Idx];
+  const q1x = xs[q1Idx];
+  const q3x = xs[q3Idx];
+  const q1y = ys[q1Idx];
+  const q3y = ys[q3Idx];
 
-  const coreSpanX = Math.max(1, coreMaxX - coreMinX);
-  const coreSpanY = Math.max(1, coreMaxY - coreMinY);
+  const iqrX = Math.max(10, q3x - q1x);
+  const iqrY = Math.max(10, q3y - q1y);
   const rawSpanX = rawMaxX - rawMinX;
   const rawSpanY = rawMaxY - rawMinY;
 
-  // Only reject extreme outliers (e.g. stray geometry at (0,0) in a UTM drawing)
-  const hasOutlierX = rawSpanX > coreSpanX * 5;
-  const hasOutlierY = rawSpanY > coreSpanY * 5;
+  const hasOutlierX = rawSpanX > iqrX * 12;
+  const hasOutlierY = rawSpanY > iqrY * 12;
 
   if (!hasOutlierX && !hasOutlierY) {
     return { minX: rawMinX, minY: rawMinY, maxX: rawMaxX, maxY: rawMaxY };
   }
 
-  const padX = coreSpanX * 0.5;
-  const padY = coreSpanY * 0.5;
-  const limitMinX = coreMinX - padX;
-  const limitMaxX = coreMaxX + padX;
-  const limitMinY = coreMinY - padY;
-  const limitMaxY = coreMaxY + padY;
+  const limitMinX = q1x - iqrX * 4;
+  const limitMaxX = q3x + iqrX * 4;
+  const limitMinY = q1y - iqrY * 4;
+  const limitMaxY = q3y + iqrY * 4;
 
   let minX = Infinity,
     minY = Infinity,
@@ -342,6 +358,8 @@ export function computeRobustBounds(
   for (let i = 0; i < source.length; i++) {
     const el = source[i];
     if (
+      isFiniteCoord(el.bbox.minX) &&
+      isFiniteCoord(el.bbox.maxX) &&
       el.midpoint.x >= limitMinX &&
       el.midpoint.x <= limitMaxX &&
       el.midpoint.y >= limitMinY &&
@@ -356,7 +374,7 @@ export function computeRobustBounds(
 
   return Number.isFinite(minX)
     ? { minX, minY, maxX, maxY }
-    : { minX: coreMinX, minY: coreMinY, maxX: coreMaxX, maxY: coreMaxY };
+    : { minX: q1x, minY: q1y, maxX: q3x, maxY: q3y };
 }
 
 interface RawBlockEntity {
@@ -367,9 +385,10 @@ interface RawBlockEntity {
 }
 
 export function parseDxfString(
-  dxfContent: string,
+  rawDxfContent: string,
   defaultStatusId: string
 ): ParsedDxfResult {
+  const dxfContent = rawDxfContent.charCodeAt(0) === 0xfeff ? rawDxfContent.slice(1) : rawDxfContent;
   const len = dxfContent.length;
   let cursor = 0;
 
@@ -471,12 +490,14 @@ export function parseDxfString(
           pair = nextPair();
         }
         if (layerName) {
+          const isRef = guessReferenceLayer(layerName);
           const isOffOrFrozen = aci < 0 || (flags & 1) !== 0;
           layers[layerName] = {
             name: layerName,
             color: aciToHex(aci),
-            visible: !isOffOrFrozen,
-            isReference: guessReferenceLayer(layerName),
+            // Keep pipe layers visible immediately on import even if frozen/off in CAD table
+            visible: isRef ? !isOffOrFrozen : true,
+            isReference: isRef,
             entityCount: layers[layerName]?.entityCount ?? 0,
           };
         }
@@ -615,7 +636,14 @@ export function parseDxfString(
           pair = nextPair();
         }
         const lengthRaw = Math.hypot(x2 - x1, y2 - y1);
-        if (lengthRaw > 1e-6 && Number.isFinite(lengthRaw)) {
+        if (
+          lengthRaw > 1e-6 &&
+          Number.isFinite(lengthRaw) &&
+          isFiniteCoord(x1) &&
+          isFiniteCoord(y1) &&
+          isFiniteCoord(x2) &&
+          isFiniteCoord(y2)
+        ) {
           const pts = [
             { x: x1, y: y1 },
             { x: x2, y: y2 },
@@ -668,7 +696,12 @@ export function parseDxfString(
         if (currentVertex) vertices.push(currentVertex);
 
         const { points, length } = buildPolylinePointsAndLength(vertices, closed);
-        if (points.length >= 2 && length > 1e-6 && Number.isFinite(length)) {
+        if (
+          points.length >= 2 &&
+          length > 1e-6 &&
+          Number.isFinite(length) &&
+          points.every((pt) => isFiniteCoord(pt.x) && isFiniteCoord(pt.y))
+        ) {
           const lyr = ensureLayer(layer);
           lyr.entityCount += 1;
           lwPolylineCount += 1;
@@ -730,7 +763,12 @@ export function parseDxfString(
         }
 
         const { points, length } = buildPolylinePointsAndLength(vertices, closed);
-        if (points.length >= 2 && length > 1e-6 && Number.isFinite(length)) {
+        if (
+          points.length >= 2 &&
+          length > 1e-6 &&
+          Number.isFinite(length) &&
+          points.every((pt) => isFiniteCoord(pt.x) && isFiniteCoord(pt.y))
+        ) {
           const lyr = ensureLayer(layer);
           lyr.entityCount += 1;
           polylineCount += 1;
@@ -773,7 +811,7 @@ export function parseDxfString(
           pair = nextPair();
         }
 
-        if (r > 1e-6 && Number.isFinite(r)) {
+        if (r > 1e-6 && isFiniteCoord(r) && isFiniteCoord(cx) && isFiniteCoord(cy)) {
           const { points, length, startAngle, endAngle } = tessellateArc(
             cx,
             cy,
@@ -781,6 +819,7 @@ export function parseDxfString(
             startDeg,
             endDeg
           );
+          if (!Number.isFinite(length) || length <= 1e-6) continue;
           const lyr = ensureLayer(layer);
           lyr.entityCount += 1;
           arcCount += 1;

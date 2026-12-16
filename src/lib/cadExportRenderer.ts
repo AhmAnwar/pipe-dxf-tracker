@@ -135,15 +135,22 @@ export function renderCadDrawingToDataUrl(
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.beginPath();
+    let segsInBatch = 0;
     for (let i = 0; i < refPts.length; i++) {
       const pts = refPts[i];
       if (pts.length < 2) continue;
       ctx.moveTo((pts[0].x - vcx) * zoom + halfW, -(pts[0].y - vcy) * zoom + halfH);
       for (let k = 1; k < pts.length; k++) {
         ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+        segsInBatch += 1;
+      }
+      if (segsInBatch >= 4000) {
+        ctx.stroke();
+        ctx.beginPath();
+        segsInBatch = 0;
       }
     }
-    ctx.stroke();
+    if (segsInBatch > 0) ctx.stroke();
     ctx.restore();
   }
 
@@ -197,15 +204,22 @@ export function renderCadDrawingToDataUrl(
   for (const [color, bucket] of pipeBuckets) {
     ctx.strokeStyle = color;
     ctx.beginPath();
+    let segsInBatch = 0;
     for (let b = 0; b < bucket.length; b++) {
       const pts = bucket[b].points;
       if (pts.length < 2) continue;
       ctx.moveTo((pts[0].x - vcx) * zoom + halfW, -(pts[0].y - vcy) * zoom + halfH);
       for (let k = 1; k < pts.length; k++) {
         ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+        segsInBatch += 1;
+      }
+      if (segsInBatch >= 4000) {
+        ctx.stroke();
+        ctx.beginPath();
+        segsInBatch = 0;
       }
     }
-    ctx.stroke();
+    if (segsInBatch > 0) ctx.stroke();
   }
   ctx.restore();
 
