@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
-import type { DxfLayer, PipeElement, StatusDefinition } from '../types';
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import type { DxfLayer, PipeElement, PipeEntityType, StatusDefinition } from '../types';
 
 interface PipeListPanelProps {
   elements: PipeElement[];
@@ -11,6 +11,8 @@ interface PipeListPanelProps {
   unitShortLabel: string;
   onSelectElement: (id: string, additive: boolean) => void;
 }
+
+const PAGE_SIZE = 100;
 
 export const PipeListPanel: React.FC<PipeListPanelProps> = ({
   elements,
@@ -23,6 +25,8 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [page, setPage] = useState(0);
 
   const statusMap = useMemo(
     () => new Map(statuses.map((s) => [s.id, s])),
@@ -34,6 +38,7 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
     return elements.filter((el) => {
       if (layers[el.layer]?.isReference) return false;
       if (statusFilter !== 'all' && el.statusId !== statusFilter) return false;
+      if (typeFilter !== 'all' && el.type !== (typeFilter as PipeEntityType)) return false;
       if (!q) return true;
       return (
         el.code.toLowerCase().includes(q) ||
@@ -43,7 +48,14 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
         el.notes.toLowerCase().includes(q)
       );
     });
-  }, [elements, layers, statusFilter, query]);
+  }, [elements, layers, statusFilter, typeFilter, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageItems = useMemo(
+    () => filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
+    [filtered, safePage]
+  );
 
   return (
     <div className="flex flex-col gap-2.5 h-full">
@@ -52,32 +64,82 @@ export const PipeListPanel: React.FC<PipeListPanelProps> = ({
         <input
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(0);
+          }}
           placeholder="بحث بالكود، الطبقة، القطر، الملاحظات..."
           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pr-8 pl-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
         />
       </div>
 
-      <select
-        value={statusFilter}
-        onChange={(e) => setStatusFilter(e.target.value)}
-        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-200"
-      >
-        <option value="all">جميع الحالات ({elements.filter((e) => !layers[e.layer]?.isReference).length})</option>
-        {statuses.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name}
-          </option>
-        ))}
-      </select>
+      <div className="grid grid-cols-2 gap-1.5">
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(0);
+          }}
+          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-800 dark:text-slate-200"
+        >
+          <option value="all">كل الحالات</option>
+          {statuses.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
 
-      <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5 max-h-[54vh]">
-        {filtered.length === 0 ? (
+        <select
+          value={typeFilter}
+          onChange={(e) => {
+            setTypeFilter(e.target.value);
+            setPage(0);
+          }}
+          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-800 dark:text-slate-200"
+        >
+          <option value="all">كل الأنواع</option>
+          <option value="LINE">LINE</option>
+          <option value="LWPOLYLINE">LWPOLYLINE</option>
+          <option value="POLYLINE">POLYLINE</option>
+          <option value="ARC">ARC</option>
+        </select>
+      </div>
+
+      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+        <span>النتائج: {filtered.length.toLocaleString('en-US')} خط</span>
+        {totalPages > 1 && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={safePage === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="rounded p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <span>
+              {safePage + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages - 1}
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              className="rounded p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5 max-h-[50vh]">
+        {pageItems.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-400">
             لا توجد خطوط مطابقة للبحث.
           </div>
         ) : (
-          filtered.map((el) => {
+          pageItems.map((el) => {
             const st = statusMap.get(el.statusId);
             const isSel = selectedIds.has(el.id);
             return (

@@ -222,14 +222,24 @@ export async function generateExecutivePdf(
     // --- OPTIONAL DETAILED PIPE SCHEDULE PAGES ---
     if (config.includeDetailedTable) {
       const statusMap = new Map(project.statuses.map((s) => [s.id, s]));
-      const pipeElements = project.elements.filter(
+      const allPipeElements = project.elements.filter(
         (el) => !project.layers[el.layer]?.isReference
       );
+      // Cap detailed PDF rows at 240 (prioritizing updated/active lines) to keep PDF export fast on 40k+ networks
+      const MAX_PDF_ROWS = 240;
+      const prioritized =
+        allPipeElements.length > MAX_PDF_ROWS
+          ? [
+              ...allPipeElements.filter((el) => el.statusId !== 'unstarted' || el.notes || el.diameter),
+              ...allPipeElements.filter((el) => el.statusId === 'unstarted' && !el.notes && !el.diameter),
+            ].slice(0, MAX_PDF_ROWS)
+          : allPipeElements;
+      const isTruncated = allPipeElements.length > MAX_PDF_ROWS;
       const ROWS_PER_PAGE = 24;
-      const totalChunks = Math.max(1, Math.ceil(pipeElements.length / ROWS_PER_PAGE));
+      const totalChunks = Math.max(1, Math.ceil(prioritized.length / ROWS_PER_PAGE));
 
       for (let c = 0; c < totalChunks; c++) {
-        const slice = pipeElements.slice(c * ROWS_PER_PAGE, (c + 1) * ROWS_PER_PAGE);
+        const slice = prioritized.slice(c * ROWS_PER_PAGE, (c + 1) * ROWS_PER_PAGE);
         const tablePage = document.createElement('div');
         tablePage.style.width = '794px';
         tablePage.style.minHeight = '1123px';
@@ -246,6 +256,11 @@ export async function generateExecutivePdf(
               project.meta.projectName
             )} — ${escapeHtml(dateStr)}</span>
           </div>
+          ${
+            isTruncated && c === 0
+              ? `<div style="margin-bottom: 10px; padding: 7px 10px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 11px; color: #1e40af;">تم عرض أول ${MAX_PDF_ROWS} خط في جدول PDF للحفاظ على سرعة الملف (إجمالي الخطوط: ${allPipeElements.length}). للحصول على الجدول الكامل استخدم تصدير Excel (.xlsx).</div>`
+              : ''
+          }
           <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
             <thead>
               <tr style="background: #1e293b; color: #ffffff;">

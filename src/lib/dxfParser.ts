@@ -6,18 +6,13 @@ import type {
   PipeElement,
   Point2D,
 } from '../types';
-import { DRAWING_UNITS } from '../constants';
-
-interface DxfPair {
-  code: number;
-  value: string;
-}
 
 export interface ParsedDxfResult {
   elements: PipeElement[];
   annotations: AnnotationEntity[];
   layers: Record<string, DxfLayer>;
   bounds: BoundingBox;
+  originOffset: Point2D;
   detectedUnit: DrawingUnit;
   stats: {
     lineCount: number;
@@ -30,16 +25,16 @@ export interface ParsedDxfResult {
 
 /** AutoCAD Color Index (ACI) partial lookup for standard layer colors */
 const ACI_COLORS: Record<number, string> = {
-  1: '#EF4444', // Red
-  2: '#EAB308', // Yellow
-  3: '#22C55E', // Green
-  4: '#06B6D4', // Cyan
-  5: '#3B82F6', // Blue
-  6: '#D946EF', // Magenta
-  7: '#64748B', // White/Black adaptive
-  8: '#6B7280', // Dark gray
-  9: '#94A3B8', // Light gray
-  30: '#F97316', // Orange
+  1: '#EF4444',
+  2: '#EAB308',
+  3: '#22C55E',
+  4: '#06B6D4',
+  5: '#3B82F6',
+  6: '#D946EF',
+  7: '#64748B',
+  8: '#6B7280',
+  9: '#94A3B8',
+  30: '#F97316',
   40: '#F59E0B',
   94: '#10B981',
   140: '#0EA5E9',
@@ -74,23 +69,13 @@ function insunitsToDrawingUnit(insunits: number | undefined): DrawingUnit {
   }
 }
 
-function parsePairs(content: string): DxfPair[] {
-  const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  const pairs: DxfPair[] = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = parseInt(lines[i].trim(), 10);
-    if (Number.isNaN(code)) continue;
-    pairs.push({ code, value: lines[i + 1].trim() });
-  }
-  return pairs;
-}
-
 function computeBBox(points: Point2D[]): BoundingBox {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const p of points) {
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
     if (p.x < minX) minX = p.x;
     if (p.y < minY) minY = p.y;
     if (p.x > maxX) maxX = p.x;
@@ -123,10 +108,6 @@ function computePolylineMidpoint(points: Point2D[], totalLength: number): Point2
   return points[Math.floor(points.length / 2)];
 }
 
-/**
- * Tessellate a segment between p1 and p2 with DXF bulge factor.
- * Returns intermediate+end points and exact arc length.
- */
 function tessellateBulgeSegment(
   p1: Point2D,
   p2: Point2D,
@@ -139,7 +120,7 @@ function tessellateBulgeSegment(
     return { pts: [p2], length: chord };
   }
 
-  const theta = 4 * Math.atan(bulge); // signed included angle
+  const theta = 4 * Math.atan(bulge);
   const absTheta = Math.abs(theta);
   const sinHalf = Math.sin(absTheta / 2);
   if (sinHalf < 1e-9) {
@@ -148,23 +129,20 @@ function tessellateBulgeSegment(
   const radius = chord / (2 * sinHalf);
   const exactLength = radius * absTheta;
 
-  // Distance from chord midpoint to center
   const sagittaSign = bulge > 0 ? 1 : -1;
   const d = (chord / 2) * (1 / Math.tan(absTheta / 2));
   const mx = (p1.x + p2.x) / 2;
   const my = (p1.y + p2.y) / 2;
-  // Normal to chord (CCW)
   const nx = -dy / chord;
   const ny = dx / chord;
   const cx = mx + sagittaSign * d * nx;
   const cy = my + sagittaSign * d * ny;
 
   const startAngle = Math.atan2(p1.y - cy, p1.x - cx);
-  const steps = Math.max(8, Math.min(48, Math.ceil((absTheta / (Math.PI * 2)) * 48)));
+  const steps = Math.max(6, Math.min(24, Math.ceil((absTheta / (Math.PI * 2)) * 24)));
   const pts: Point2D[] = [];
   for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const angle = startAngle + theta * t;
+    const angle = startAngle + theta * (i / steps);
     pts.push({
       x: cx + radius * Math.cos(angle),
       y: cy + radius * Math.sin(angle),
@@ -187,13 +165,19 @@ function buildPolylinePointsAndLength(
   for (let i = 0; i < segCount; i++) {
     const v1 = vertices[i];
     const v2 = vertices[(i + 1) % vertices.length];
-    const { pts, length } = tessellateBulgeSegment(
-      { x: v1.x, y: v1.y },
-      { x: v2.x, y: v2.y },
-      v1.bulge
-    );
-    points.push(...pts);
-    totalLength += length;
+    if (Math.abs(v1.bulge) < 1e-6) {
+      const len = Math.hypot(v2.x - v1.x, v2.y - v1.y);
+      points.push({ x: v2.x, y: v2.y });
+      totalLength += len;
+    } else {
+      const { pts, length } = tessellateBulgeSegment(
+        { x: v1.x, y: v1.y },
+        { x: v2.x, y: v2.y },
+        v1.bulge
+      );
+      for (let k = 0; k < pts.length; k++) points.push(pts[k]);
+      totalLength += length;
+    }
   }
 
   return { points, length: totalLength };
@@ -214,7 +198,7 @@ function tessellateArc(
   endAngle = startAngle + sweep;
 
   const length = r * sweep;
-  const steps = Math.max(12, Math.min(72, Math.ceil((sweep / (Math.PI * 2)) * 72)));
+  const steps = Math.max(8, Math.min(32, Math.ceil((sweep / (Math.PI * 2)) * 32)));
   const points: Point2D[] = [];
   for (let i = 0; i <= steps; i++) {
     const a = startAngle + (sweep * i) / steps;
@@ -265,11 +249,151 @@ function guessReferenceLayer(layerName: string): boolean {
   return refKeywords.some((kw) => lower.includes(kw));
 }
 
+/**
+ * Computes outlier-resistant bounding box across midpoints/bboxes so stray
+ * entities at (0,0) or huge dummy frames don't collapse a UTM pipe network.
+ */
+export function computeRobustBounds(
+  elements: PipeElement[],
+  annotations: AnnotationEntity[]
+): BoundingBox {
+  const source: PipeElement[] = elements;
+  if (source.length === 0) {
+    if (annotations.length === 0) return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const a of annotations) {
+      if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+      if (a.x < minX) minX = a.x;
+      if (a.y < minY) minY = a.y;
+      if (a.x > maxX) maxX = a.x;
+      if (a.y > maxY) maxY = a.y;
+    }
+    return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  }
+
+  let rawMinX = Infinity,
+    rawMinY = Infinity,
+    rawMaxX = -Infinity,
+    rawMaxY = -Infinity;
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let i = 0; i < source.length; i++) {
+    const el = source[i];
+    if (
+      !Number.isFinite(el.bbox.minX) ||
+      !Number.isFinite(el.bbox.minY) ||
+      !Number.isFinite(el.bbox.maxX) ||
+      !Number.isFinite(el.bbox.maxY)
+    ) {
+      continue;
+    }
+    if (el.bbox.minX < rawMinX) rawMinX = el.bbox.minX;
+    if (el.bbox.minY < rawMinY) rawMinY = el.bbox.minY;
+    if (el.bbox.maxX > rawMaxX) rawMaxX = el.bbox.maxX;
+    if (el.bbox.maxY > rawMaxY) rawMaxY = el.bbox.maxY;
+    xs.push(el.midpoint.x);
+    ys.push(el.midpoint.y);
+  }
+
+  if (xs.length < 10) {
+    return Number.isFinite(rawMinX)
+      ? { minX: rawMinX, minY: rawMinY, maxX: rawMaxX, maxY: rawMaxY }
+      : { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  }
+
+  xs.sort((a, b) => a - b);
+  ys.sort((a, b) => a - b);
+  const p02Idx = Math.floor(xs.length * 0.02);
+  const p98Idx = Math.min(xs.length - 1, Math.floor(xs.length * 0.98));
+
+  const coreMinX = xs[p02Idx];
+  const coreMaxX = xs[p98Idx];
+  const coreMinY = ys[p02Idx];
+  const coreMaxY = ys[p98Idx];
+
+  const coreSpanX = Math.max(1, coreMaxX - coreMinX);
+  const coreSpanY = Math.max(1, coreMaxY - coreMinY);
+  const rawSpanX = rawMaxX - rawMinX;
+  const rawSpanY = rawMaxY - rawMinY;
+
+  // Only reject extreme outliers (e.g. stray geometry at (0,0) in a UTM drawing)
+  const hasOutlierX = rawSpanX > coreSpanX * 5;
+  const hasOutlierY = rawSpanY > coreSpanY * 5;
+
+  if (!hasOutlierX && !hasOutlierY) {
+    return { minX: rawMinX, minY: rawMinY, maxX: rawMaxX, maxY: rawMaxY };
+  }
+
+  const padX = coreSpanX * 0.5;
+  const padY = coreSpanY * 0.5;
+  const limitMinX = coreMinX - padX;
+  const limitMaxX = coreMaxX + padX;
+  const limitMinY = coreMinY - padY;
+  const limitMaxY = coreMaxY + padY;
+
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (let i = 0; i < source.length; i++) {
+    const el = source[i];
+    if (
+      el.midpoint.x >= limitMinX &&
+      el.midpoint.x <= limitMaxX &&
+      el.midpoint.y >= limitMinY &&
+      el.midpoint.y <= limitMaxY
+    ) {
+      if (el.bbox.minX < minX) minX = el.bbox.minX;
+      if (el.bbox.minY < minY) minY = el.bbox.minY;
+      if (el.bbox.maxX > maxX) maxX = el.bbox.maxX;
+      if (el.bbox.maxY > maxY) maxY = el.bbox.maxY;
+    }
+  }
+
+  return Number.isFinite(minX)
+    ? { minX, minY, maxX, maxY }
+    : { minX: coreMinX, minY: coreMinY, maxX: coreMaxX, maxY: coreMaxY };
+}
+
+interface RawBlockEntity {
+  type: 'LINE' | 'LWPOLYLINE' | 'ARC';
+  layer: string;
+  points: Point2D[];
+  lengthRaw: number;
+}
+
 export function parseDxfString(
   dxfContent: string,
   defaultStatusId: string
 ): ParsedDxfResult {
-  const pairs = parsePairs(dxfContent);
+  const len = dxfContent.length;
+  let cursor = 0;
+
+  const nextPair = (): { code: number; value: string } | null => {
+    while (cursor < len) {
+      let nl1 = dxfContent.indexOf('\n', cursor);
+      if (nl1 === -1) nl1 = len;
+      const codeStr = dxfContent.slice(cursor, nl1).trim();
+      cursor = nl1 + 1;
+      if (cursor > len) return null;
+
+      let nl2 = dxfContent.indexOf('\n', cursor);
+      if (nl2 === -1) nl2 = len;
+      const valStr = dxfContent.slice(cursor, nl2).trim();
+      cursor = nl2 + 1;
+
+      const code = parseInt(codeStr, 10);
+      if (!Number.isNaN(code)) {
+        return { code, value: valStr };
+      }
+    }
+    return null;
+  };
+
   const layers: Record<string, DxfLayer> = {
     '0': {
       name: '0',
@@ -280,6 +404,7 @@ export function parseDxfString(
     },
   };
 
+  const blocks = new Map<string, { baseX: number; baseY: number; entities: RawBlockEntity[] }>();
   let detectedInsunits: number | undefined;
   const elements: PipeElement[] = [];
   const annotations: AnnotationEntity[] = [];
@@ -288,9 +413,6 @@ export function parseDxfString(
   let lwPolylineCount = 0;
   let polylineCount = 0;
   let arcCount = 0;
-
-  let i = 0;
-  let currentSection = '';
 
   const ensureLayer = (name: string): DxfLayer => {
     const cleanName = name || '0';
@@ -306,49 +428,47 @@ export function parseDxfString(
     return layers[cleanName];
   };
 
-  while (i < pairs.length) {
-    const { code, value } = pairs[i];
+  let currentSection = '';
+  let pair = nextPair();
 
-    if (code === 0 && value === 'SECTION') {
-      if (i + 1 < pairs.length && pairs[i + 1].code === 2) {
-        currentSection = pairs[i + 1].value.toUpperCase();
-        i += 2;
-        continue;
+  while (pair !== null) {
+    if (pair.code === 0 && pair.value === 'SECTION') {
+      const namePair = nextPair();
+      if (namePair && namePair.code === 2) {
+        currentSection = namePair.value.toUpperCase();
       }
-    }
-
-    if (code === 0 && value === 'ENDSEC') {
-      currentSection = '';
-      i += 1;
+      pair = nextPair();
       continue;
     }
 
-    // Parse HEADER ($INSUNITS)
+    if (pair.code === 0 && pair.value === 'ENDSEC') {
+      currentSection = '';
+      pair = nextPair();
+      continue;
+    }
+
     if (currentSection === 'HEADER') {
-      if (code === 9 && value === '$INSUNITS') {
-        if (i + 1 < pairs.length && pairs[i + 1].code === 70) {
-          detectedInsunits = parseInt(pairs[i + 1].value, 10);
-          i += 2;
-          continue;
+      if (pair.code === 9 && pair.value === '$INSUNITS') {
+        const valPair = nextPair();
+        if (valPair && valPair.code === 70) {
+          detectedInsunits = parseInt(valPair.value, 10);
         }
       }
-      i += 1;
+      pair = nextPair();
       continue;
     }
 
-    // Parse TABLES -> LAYER
     if (currentSection === 'TABLES') {
-      if (code === 0 && value === 'LAYER') {
-        i += 1;
+      if (pair.code === 0 && pair.value === 'LAYER') {
         let layerName = '';
         let aci = 7;
         let flags = 0;
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 2) layerName = p.value;
-          else if (p.code === 62) aci = parseInt(p.value, 10);
-          else if (p.code === 70) flags = parseInt(p.value, 10);
-          i += 1;
+        pair = nextPair();
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 2) layerName = pair.value;
+          else if (pair.code === 62) aci = parseInt(pair.value, 10);
+          else if (pair.code === 70) flags = parseInt(pair.value, 10);
+          pair = nextPair();
         }
         if (layerName) {
           const isOffOrFrozen = aci < 0 || (flags & 1) !== 0;
@@ -362,14 +482,121 @@ export function parseDxfString(
         }
         continue;
       }
-      i += 1;
+      pair = nextPair();
       continue;
     }
 
-    // Parse ENTITIES section only (ignore BLOCKS definitions)
-    if (currentSection === 'ENTITIES' && code === 0) {
-      const entityType = value.toUpperCase();
-      i += 1;
+    if (currentSection === 'BLOCKS') {
+      if (pair.code === 0 && pair.value === 'BLOCK') {
+        let blockName = '';
+        let baseX = 0;
+        let baseY = 0;
+        pair = nextPair();
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 2 || pair.code === 3) blockName = pair.value;
+          else if (pair.code === 10) baseX = parseFloat(pair.value) || 0;
+          else if (pair.code === 20) baseY = parseFloat(pair.value) || 0;
+          pair = nextPair();
+        }
+        const blockEntities: RawBlockEntity[] = [];
+        while (pair !== null && !(pair.code === 0 && pair.value === 'ENDBLK')) {
+          if (pair.code === 0) {
+            const bType = pair.value.toUpperCase();
+            if (bType === 'LINE') {
+              let layer = '0',
+                x1 = 0,
+                y1 = 0,
+                x2 = 0,
+                y2 = 0;
+              pair = nextPair();
+              while (pair !== null && pair.code !== 0) {
+                if (pair.code === 8) layer = pair.value;
+                else if (pair.code === 10) x1 = parseFloat(pair.value) || 0;
+                else if (pair.code === 20) y1 = parseFloat(pair.value) || 0;
+                else if (pair.code === 11) x2 = parseFloat(pair.value) || 0;
+                else if (pair.code === 21) y2 = parseFloat(pair.value) || 0;
+                pair = nextPair();
+              }
+              const l = Math.hypot(x2 - x1, y2 - y1);
+              if (l > 1e-6) {
+                blockEntities.push({
+                  type: 'LINE',
+                  layer,
+                  points: [
+                    { x: x1, y: y1 },
+                    { x: x2, y: y2 },
+                  ],
+                  lengthRaw: l,
+                });
+              }
+              continue;
+            }
+            if (bType === 'LWPOLYLINE') {
+              let layer = '0';
+              let closed = false;
+              const verts: Array<{ x: number; y: number; bulge: number }> = [];
+              let curV: { x: number; y: number; bulge: number } | null = null;
+              pair = nextPair();
+              while (pair !== null && pair.code !== 0) {
+                if (pair.code === 8) layer = pair.value;
+                else if (pair.code === 70) closed = ((parseInt(pair.value, 10) || 0) & 1) !== 0;
+                else if (pair.code === 10) {
+                  if (curV) verts.push(curV);
+                  curV = { x: parseFloat(pair.value) || 0, y: 0, bulge: 0 };
+                } else if (pair.code === 20 && curV) curV.y = parseFloat(pair.value) || 0;
+                else if (pair.code === 42 && curV) curV.bulge = parseFloat(pair.value) || 0;
+                pair = nextPair();
+              }
+              if (curV) verts.push(curV);
+              const { points, length } = buildPolylinePointsAndLength(verts, closed);
+              if (points.length >= 2 && length > 1e-6) {
+                blockEntities.push({ type: 'LWPOLYLINE', layer, points, lengthRaw: length });
+              }
+              continue;
+            }
+            if (bType === 'ARC') {
+              let layer = '0',
+                cx = 0,
+                cy = 0,
+                r = 0,
+                sd = 0,
+                ed = 0;
+              pair = nextPair();
+              while (pair !== null && pair.code !== 0) {
+                if (pair.code === 8) layer = pair.value;
+                else if (pair.code === 10) cx = parseFloat(pair.value) || 0;
+                else if (pair.code === 20) cy = parseFloat(pair.value) || 0;
+                else if (pair.code === 40) r = parseFloat(pair.value) || 0;
+                else if (pair.code === 50) sd = parseFloat(pair.value) || 0;
+                else if (pair.code === 51) ed = parseFloat(pair.value) || 0;
+                pair = nextPair();
+              }
+              if (r > 1e-6) {
+                const { points, length } = tessellateArc(cx, cy, r, sd, ed);
+                blockEntities.push({ type: 'ARC', layer, points, lengthRaw: length });
+              }
+              continue;
+            }
+          }
+          pair = nextPair();
+        }
+        if (blockName && !blockName.startsWith('*Model_Space') && !blockName.startsWith('*Paper_Space')) {
+          blocks.set(blockName, { baseX, baseY, entities: blockEntities });
+        }
+        // consume ENDBLK attributes
+        if (pair && pair.code === 0 && pair.value === 'ENDBLK') {
+          pair = nextPair();
+          while (pair !== null && pair.code !== 0) pair = nextPair();
+        }
+        continue;
+      }
+      pair = nextPair();
+      continue;
+    }
+
+    if (currentSection === 'ENTITIES' && pair.code === 0) {
+      const entityType = pair.value.toUpperCase();
+      pair = nextPair();
 
       if (entityType === 'LINE') {
         let layer = '0';
@@ -378,18 +605,17 @@ export function parseDxfString(
           y1 = 0,
           x2 = 0,
           y2 = 0;
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 8) layer = p.value;
-          else if (p.code === 5) handle = p.value;
-          else if (p.code === 10) x1 = parseFloat(p.value) || 0;
-          else if (p.code === 20) y1 = parseFloat(p.value) || 0;
-          else if (p.code === 11) x2 = parseFloat(p.value) || 0;
-          else if (p.code === 21) y2 = parseFloat(p.value) || 0;
-          i += 1;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 5) handle = pair.value;
+          else if (pair.code === 10) x1 = parseFloat(pair.value) || 0;
+          else if (pair.code === 20) y1 = parseFloat(pair.value) || 0;
+          else if (pair.code === 11) x2 = parseFloat(pair.value) || 0;
+          else if (pair.code === 21) y2 = parseFloat(pair.value) || 0;
+          pair = nextPair();
         }
         const lengthRaw = Math.hypot(x2 - x1, y2 - y1);
-        if (lengthRaw > 1e-6) {
+        if (lengthRaw > 1e-6 && Number.isFinite(lengthRaw)) {
           const pts = [
             { x: x1, y: y1 },
             { x: x2, y: y2 },
@@ -423,27 +649,26 @@ export function parseDxfString(
         const vertices: Array<{ x: number; y: number; bulge: number }> = [];
         let currentVertex: { x: number; y: number; bulge: number } | null = null;
 
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 8) layer = p.value;
-          else if (p.code === 5) handle = p.value;
-          else if (p.code === 70) {
-            const flags = parseInt(p.value, 10) || 0;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 5) handle = pair.value;
+          else if (pair.code === 70) {
+            const flags = parseInt(pair.value, 10) || 0;
             closed = (flags & 1) !== 0;
-          } else if (p.code === 10) {
+          } else if (pair.code === 10) {
             if (currentVertex) vertices.push(currentVertex);
-            currentVertex = { x: parseFloat(p.value) || 0, y: 0, bulge: 0 };
-          } else if (p.code === 20 && currentVertex) {
-            currentVertex.y = parseFloat(p.value) || 0;
-          } else if (p.code === 42 && currentVertex) {
-            currentVertex.bulge = parseFloat(p.value) || 0;
+            currentVertex = { x: parseFloat(pair.value) || 0, y: 0, bulge: 0 };
+          } else if (pair.code === 20 && currentVertex) {
+            currentVertex.y = parseFloat(pair.value) || 0;
+          } else if (pair.code === 42 && currentVertex) {
+            currentVertex.bulge = parseFloat(pair.value) || 0;
           }
-          i += 1;
+          pair = nextPair();
         }
         if (currentVertex) vertices.push(currentVertex);
 
         const { points, length } = buildPolylinePointsAndLength(vertices, closed);
-        if (points.length >= 2 && length > 1e-6) {
+        if (points.length >= 2 && length > 1e-6 && Number.isFinite(length)) {
           const lyr = ensureLayer(layer);
           lyr.entityCount += 1;
           lwPolylineCount += 1;
@@ -471,35 +696,33 @@ export function parseDxfString(
         let layer = '0';
         let handle: string | undefined;
         let closed = false;
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 8) layer = p.value;
-          else if (p.code === 5) handle = p.value;
-          else if (p.code === 70) {
-            const flags = parseInt(p.value, 10) || 0;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 5) handle = pair.value;
+          else if (pair.code === 70) {
+            const flags = parseInt(pair.value, 10) || 0;
             closed = (flags & 1) !== 0;
           }
-          i += 1;
+          pair = nextPair();
         }
 
         const vertices: Array<{ x: number; y: number; bulge: number }> = [];
-        while (i < pairs.length) {
-          if (pairs[i].code === 0 && pairs[i].value.toUpperCase() === 'VERTEX') {
-            i += 1;
+        while (pair !== null) {
+          if (pair.code === 0 && pair.value.toUpperCase() === 'VERTEX') {
+            pair = nextPair();
             let vx = 0,
               vy = 0,
               vBulge = 0;
-            while (i < pairs.length && pairs[i].code !== 0) {
-              const p = pairs[i];
-              if (p.code === 10) vx = parseFloat(p.value) || 0;
-              else if (p.code === 20) vy = parseFloat(p.value) || 0;
-              else if (p.code === 42) vBulge = parseFloat(p.value) || 0;
-              i += 1;
+            while (pair !== null && pair.code !== 0) {
+              if (pair.code === 10) vx = parseFloat(pair.value) || 0;
+              else if (pair.code === 20) vy = parseFloat(pair.value) || 0;
+              else if (pair.code === 42) vBulge = parseFloat(pair.value) || 0;
+              pair = nextPair();
             }
             vertices.push({ x: vx, y: vy, bulge: vBulge });
-          } else if (pairs[i].code === 0 && pairs[i].value.toUpperCase() === 'SEQEND') {
-            i += 1;
-            while (i < pairs.length && pairs[i].code !== 0) i += 1;
+          } else if (pair.code === 0 && pair.value.toUpperCase() === 'SEQEND') {
+            pair = nextPair();
+            while (pair !== null && pair.code !== 0) pair = nextPair();
             break;
           } else {
             break;
@@ -507,7 +730,7 @@ export function parseDxfString(
         }
 
         const { points, length } = buildPolylinePointsAndLength(vertices, closed);
-        if (points.length >= 2 && length > 1e-6) {
+        if (points.length >= 2 && length > 1e-6 && Number.isFinite(length)) {
           const lyr = ensureLayer(layer);
           lyr.entityCount += 1;
           polylineCount += 1;
@@ -539,19 +762,18 @@ export function parseDxfString(
           r = 0,
           startDeg = 0,
           endDeg = 0;
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 8) layer = p.value;
-          else if (p.code === 5) handle = p.value;
-          else if (p.code === 10) cx = parseFloat(p.value) || 0;
-          else if (p.code === 20) cy = parseFloat(p.value) || 0;
-          else if (p.code === 40) r = parseFloat(p.value) || 0;
-          else if (p.code === 50) startDeg = parseFloat(p.value) || 0;
-          else if (p.code === 51) endDeg = parseFloat(p.value) || 0;
-          i += 1;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 5) handle = pair.value;
+          else if (pair.code === 10) cx = parseFloat(pair.value) || 0;
+          else if (pair.code === 20) cy = parseFloat(pair.value) || 0;
+          else if (pair.code === 40) r = parseFloat(pair.value) || 0;
+          else if (pair.code === 50) startDeg = parseFloat(pair.value) || 0;
+          else if (pair.code === 51) endDeg = parseFloat(pair.value) || 0;
+          pair = nextPair();
         }
 
-        if (r > 1e-6) {
+        if (r > 1e-6 && Number.isFinite(r)) {
           const { points, length, startAngle, endAngle } = tessellateArc(
             cx,
             cy,
@@ -582,18 +804,80 @@ export function parseDxfString(
         continue;
       }
 
+      if (entityType === 'INSERT') {
+        let layer = '0',
+          blockName = '',
+          ix = 0,
+          iy = 0,
+          sx = 1,
+          sy = 1,
+          rotDeg = 0;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 2) blockName = pair.value;
+          else if (pair.code === 10) ix = parseFloat(pair.value) || 0;
+          else if (pair.code === 20) iy = parseFloat(pair.value) || 0;
+          else if (pair.code === 41) sx = parseFloat(pair.value) || 1;
+          else if (pair.code === 42) sy = parseFloat(pair.value) || 1;
+          else if (pair.code === 50) rotDeg = parseFloat(pair.value) || 0;
+          pair = nextPair();
+        }
+        const blk = blocks.get(blockName);
+        if (blk && blk.entities.length > 0 && blk.entities.length <= 200) {
+          const rad = (rotDeg * Math.PI) / 180;
+          const cosR = Math.cos(rad);
+          const sinR = Math.sin(rad);
+          for (const be of blk.entities) {
+            const targetLayer = be.layer === '0' ? layer : be.layer;
+            const tPts = be.points.map((pt) => {
+              const lx = (pt.x - blk.baseX) * sx;
+              const ly = (pt.y - blk.baseY) * sy;
+              return {
+                x: ix + lx * cosR - ly * sinR,
+                y: iy + lx * sinR + ly * cosR,
+              };
+            });
+            let tLen = 0;
+            for (let k = 0; k + 1 < tPts.length; k++) {
+              tLen += Math.hypot(tPts[k + 1].x - tPts[k].x, tPts[k + 1].y - tPts[k].y);
+            }
+            if (tLen > 1e-6 && Number.isFinite(tLen)) {
+              const lyr = ensureLayer(targetLayer);
+              lyr.entityCount += 1;
+              if (be.type === 'LINE') lineCount += 1;
+              else if (be.type === 'LWPOLYLINE') lwPolylineCount += 1;
+              else arcCount += 1;
+              const idx = elements.length + 1;
+              elements.push({
+                id: `P-${String(idx).padStart(4, '0')}`,
+                type: be.type,
+                layer: lyr.name,
+                points: tPts,
+                lengthRaw: tLen,
+                statusId: defaultStatusId,
+                code: `B-${String(idx).padStart(3, '0')}`,
+                diameter: '',
+                notes: '',
+                bbox: computeBBox(tPts),
+                midpoint: computePolylineMidpoint(tPts, tLen),
+              });
+            }
+          }
+        }
+        continue;
+      }
+
       if (entityType === 'CIRCLE') {
         let layer = '0';
         let cx = 0,
           cy = 0,
           r = 0;
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 8) layer = p.value;
-          else if (p.code === 10) cx = parseFloat(p.value) || 0;
-          else if (p.code === 20) cy = parseFloat(p.value) || 0;
-          else if (p.code === 40) r = parseFloat(p.value) || 0;
-          i += 1;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 10) cx = parseFloat(pair.value) || 0;
+          else if (pair.code === 20) cy = parseFloat(pair.value) || 0;
+          else if (pair.code === 40) r = parseFloat(pair.value) || 0;
+          pair = nextPair();
         }
         if (r > 1e-6) {
           const lyr = ensureLayer(layer);
@@ -616,14 +900,13 @@ export function parseDxfString(
           y = 0,
           height = 2,
           text = '';
-        while (i < pairs.length && pairs[i].code !== 0) {
-          const p = pairs[i];
-          if (p.code === 8) layer = p.value;
-          else if (p.code === 10) x = parseFloat(p.value) || 0;
-          else if (p.code === 20) y = parseFloat(p.value) || 0;
-          else if (p.code === 40) height = parseFloat(p.value) || 2;
-          else if (p.code === 1 || p.code === 3) text += p.value;
-          i += 1;
+        while (pair !== null && pair.code !== 0) {
+          if (pair.code === 8) layer = pair.value;
+          else if (pair.code === 10) x = parseFloat(pair.value) || 0;
+          else if (pair.code === 20) y = parseFloat(pair.value) || 0;
+          else if (pair.code === 40) height = parseFloat(pair.value) || 2;
+          else if (pair.code === 1 || pair.code === 3) text += pair.value;
+          pair = nextPair();
         }
         const cleaned = cleanDxfText(text);
         if (cleaned) {
@@ -642,50 +925,63 @@ export function parseDxfString(
         continue;
       }
 
-      // Skip unsupported entity attributes cleanly
-      while (i < pairs.length && pairs[i].code !== 0) {
-        i += 1;
+      while (pair !== null && pair.code !== 0) {
+        pair = nextPair();
       }
       continue;
     }
 
-    i += 1;
+    pair = nextPair();
   }
 
-  // Compute global bounds across all elements & annotations
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-  for (const el of elements) {
-    if (el.bbox.minX < minX) minX = el.bbox.minX;
-    if (el.bbox.minY < minY) minY = el.bbox.minY;
-    if (el.bbox.maxX > maxX) maxX = el.bbox.maxX;
-    if (el.bbox.maxY > maxY) maxY = el.bbox.maxY;
-  }
-  for (const ann of annotations) {
-    const r = ann.radius ?? 0;
-    if (ann.x - r < minX) minX = ann.x - r;
-    if (ann.y - r < minY) minY = ann.y - r;
-    if (ann.x + r > maxX) maxX = ann.x + r;
-    if (ann.y + r > maxY) maxY = ann.y + r;
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    minY = 0;
-    maxX = 100;
-    maxY = 100;
+  // Compute robust cluster bounds & normalize large UTM/survey coordinates
+  const rawRobustBounds = computeRobustBounds(elements, annotations);
+  const useOffset =
+    Math.abs(rawRobustBounds.minX) > 1000 || Math.abs(rawRobustBounds.minY) > 1000;
+  const originOffset: Point2D = useOffset
+    ? { x: Math.floor(rawRobustBounds.minX), y: Math.floor(rawRobustBounds.minY) }
+    : { x: 0, y: 0 };
+
+  if (originOffset.x !== 0 || originOffset.y !== 0) {
+    const ox = originOffset.x;
+    const oy = originOffset.y;
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      for (let j = 0; j < el.points.length; j++) {
+        el.points[j].x -= ox;
+        el.points[j].y -= oy;
+      }
+      el.bbox.minX -= ox;
+      el.bbox.maxX -= ox;
+      el.bbox.minY -= oy;
+      el.bbox.maxY -= oy;
+      el.midpoint.x -= ox;
+      el.midpoint.y -= oy;
+      if (el.arc) {
+        el.arc.cx -= ox;
+        el.arc.cy -= oy;
+      }
+    }
+    for (let i = 0; i < annotations.length; i++) {
+      annotations[i].x -= ox;
+      annotations[i].y -= oy;
+    }
   }
 
-  const detectedUnit = insunitsToDrawingUnit(detectedInsunits);
-  void DRAWING_UNITS[detectedUnit];
+  const normalizedBounds: BoundingBox = {
+    minX: rawRobustBounds.minX - originOffset.x,
+    minY: rawRobustBounds.minY - originOffset.y,
+    maxX: rawRobustBounds.maxX - originOffset.x,
+    maxY: rawRobustBounds.maxY - originOffset.y,
+  };
 
   return {
     elements,
     annotations,
     layers,
-    bounds: { minX, minY, maxX, maxY },
-    detectedUnit,
+    bounds: normalizedBounds,
+    originOffset,
+    detectedUnit: insunitsToDrawingUnit(detectedInsunits),
     stats: {
       lineCount,
       lwPolylineCount,

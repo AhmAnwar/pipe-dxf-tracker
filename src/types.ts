@@ -86,6 +86,7 @@ export interface ProjectMeta {
 export interface ProjectState {
   version: number;
   meta: ProjectMeta;
+  originOffset?: Point2D;
   statuses: StatusDefinition[];
   layers: Record<string, DxfLayer>;
   elements: PipeElement[];

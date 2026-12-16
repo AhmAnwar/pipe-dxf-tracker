@@ -1,5 +1,12 @@
-import type { BoundingBox, ProjectState } from '../types';
-import { type ViewTransform, fitBoundsToView, niceGridStep, screenToWorld, worldToScreen } from './cadGeometry';
+import type { ProjectState } from '../types';
+import {
+  type ViewTransform,
+  computeVisibleFitBounds,
+  fitBoundsToView,
+  niceGridStep,
+  screenToWorld,
+  worldToScreen,
+} from './cadGeometry';
 
 export interface DrawingRenderOptions {
   scope: 'full' | 'viewport';
@@ -7,32 +14,6 @@ export interface DrawingRenderOptions {
   showLabels: boolean;
   width?: number;
   height?: number;
-}
-
-function computeVisibleBounds(project: ProjectState): BoundingBox {
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-  for (const el of project.elements) {
-    const lyr = project.layers[el.layer];
-    if (lyr && !lyr.visible) continue;
-    if (el.bbox.minX < minX) minX = el.bbox.minX;
-    if (el.bbox.minY < minY) minY = el.bbox.minY;
-    if (el.bbox.maxX > maxX) maxX = el.bbox.maxX;
-    if (el.bbox.maxY > maxY) maxY = el.bbox.maxY;
-  }
-  for (const ann of project.annotations) {
-    const lyr = project.layers[ann.layer];
-    if (lyr && !lyr.visible) continue;
-    const r = ann.radius ?? 0;
-    if (ann.x - r < minX) minX = ann.x - r;
-    if (ann.y - r < minY) minY = ann.y - r;
-    if (ann.x + r > maxX) maxX = ann.x + r;
-    if (ann.y + r > maxY) maxY = ann.y + r;
-  }
-  if (!Number.isFinite(minX)) return project.bounds;
-  return { minX, minY, maxX, maxY };
 }
 
 export function renderCadDrawingToDataUrl(
@@ -63,7 +44,12 @@ export function renderCadDrawingToDataUrl(
       zoom: vp.view.zoom * scaleFactor,
     };
   } else {
-    const visBounds = computeVisibleBounds(project);
+    const visBounds = computeVisibleFitBounds(
+      project.elements,
+      project.annotations,
+      project.layers,
+      project.bounds
+    );
     view = fitBoundsToView(visBounds, width, height, 90);
   }
 
@@ -97,93 +83,154 @@ export function renderCadDrawingToDataUrl(
   ctx.stroke();
   ctx.restore();
 
+  const halfW = width / 2;
+  const halfH = height / 2;
+  const zoom = Math.max(1e-9, view.zoom);
+  const vcx = view.cx;
+  const vcy = view.cy;
+  const viewMinX = Math.min(topLeftW.x, bottomRightW.x);
+  const viewMaxX = Math.max(topLeftW.x, bottomRightW.x);
+  const viewMinY = Math.min(topLeftW.y, bottomRightW.y);
+  const viewMaxY = Math.max(topLeftW.y, bottomRightW.y);
+
   const statusMap = new Map(project.statuses.map((s) => [s.id, s]));
 
-  // 1) Reference layers
-  for (const el of project.elements) {
+  // Batch Reference & Pipe Elements
+  const refPts: Array<Array<{ x: number; y: number }>> = [];
+  const pipeBuckets = new Map<string, typeof project.elements>();
+  let visiblePipes = 0;
+
+  for (let i = 0; i < project.elements.length; i++) {
+    const el = project.elements[i];
     const lyr = project.layers[el.layer];
     if (lyr && !lyr.visible) continue;
-    if (!lyr?.isReference) continue;
+    if (
+      el.bbox.maxX < viewMinX ||
+      el.bbox.minX > viewMaxX ||
+      el.bbox.maxY < viewMinY ||
+      el.bbox.minY > viewMaxY
+    ) {
+      continue;
+    }
 
+    if (lyr?.isReference) {
+      refPts.push(el.points);
+    } else {
+      visiblePipes += 1;
+      const color = statusMap.get(el.statusId)?.color ?? '#9E9E9E';
+      let bucket = pipeBuckets.get(color);
+      if (!bucket) {
+        bucket = [];
+        pipeBuckets.set(color, bucket);
+      }
+      bucket.push(el);
+    }
+  }
+
+  if (refPts.length > 0) {
     ctx.save();
     ctx.strokeStyle = '#94A3B8';
-    ctx.globalAlpha = 0.6;
-    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.6;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.beginPath();
-    for (let i = 0; i < el.points.length; i++) {
-      const sp = worldToScreen(el.points[i].x, el.points[i].y, view, width, height);
-      if (i === 0) ctx.moveTo(sp.x, sp.y);
-      else ctx.lineTo(sp.x, sp.y);
+    for (let i = 0; i < refPts.length; i++) {
+      const pts = refPts[i];
+      if (pts.length < 2) continue;
+      ctx.moveTo((pts[0].x - vcx) * zoom + halfW, -(pts[0].y - vcy) * zoom + halfH);
+      for (let k = 1; k < pts.length; k++) {
+        ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+      }
     }
     ctx.stroke();
     ctx.restore();
   }
 
-  // 2) Annotations
-  for (const ann of project.annotations) {
+  // Annotations (culled & capped)
+  let textCount = 0;
+  for (let i = 0; i < project.annotations.length; i++) {
+    const ann = project.annotations[i];
     const lyr = project.layers[ann.layer];
     if (lyr && !lyr.visible) continue;
+    const r = ann.radius ?? 0;
+    if (
+      ann.x + r < viewMinX ||
+      ann.x - r > viewMaxX ||
+      ann.y + r < viewMinY ||
+      ann.y - r > viewMaxY
+    ) {
+      continue;
+    }
     const sp = worldToScreen(ann.x, ann.y, view, width, height);
     if (ann.type === 'CIRCLE' && ann.radius) {
-      const rPx = Math.max(3, ann.radius * view.zoom);
+      const rPx = Math.max(2, ann.radius * zoom);
       ctx.save();
       ctx.strokeStyle = lyr?.color || '#475569';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-    } else if ((ann.type === 'TEXT' || ann.type === 'MTEXT') && ann.text) {
-      const fontPx = Math.min(28, Math.max(14, (ann.height ?? 2.5) * view.zoom * 0.85));
-      ctx.save();
-      ctx.font = `600 ${fontPx.toFixed(0)}px Cairo, sans-serif`;
-      ctx.fillStyle = '#475569';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(ann.text, sp.x, sp.y);
-      ctx.restore();
+    } else if ((ann.type === 'TEXT' || ann.type === 'MTEXT') && ann.text && textCount < 150) {
+      const fontPx = Math.min(26, (ann.height ?? 2.5) * zoom * 0.85);
+      if (fontPx >= 11) {
+        textCount += 1;
+        ctx.save();
+        ctx.font = `600 ${fontPx.toFixed(0)}px Cairo, sans-serif`;
+        ctx.fillStyle = '#475569';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(ann.text, sp.x, sp.y);
+        ctx.restore();
+      }
     }
   }
 
-  // 3) Pipe Elements
-  for (const el of project.elements) {
-    const lyr = project.layers[el.layer];
-    if (lyr && !lyr.visible) continue;
-    if (lyr?.isReference) continue;
+  // Pipe Elements batched by color
+  const exportStrokeW = visiblePipes > 5000 ? 3.2 : visiblePipes > 800 ? 4.5 : 6.0;
+  ctx.save();
+  ctx.lineWidth = exportStrokeW;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-    const color = statusMap.get(el.statusId)?.color ?? '#9E9E9E';
-    ctx.save();
+  for (const [color, bucket] of pipeBuckets) {
     ctx.strokeStyle = color;
-    ctx.lineWidth = 6.5;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
     ctx.beginPath();
-    for (let i = 0; i < el.points.length; i++) {
-      const sp = worldToScreen(el.points[i].x, el.points[i].y, view, width, height);
-      if (i === 0) ctx.moveTo(sp.x, sp.y);
-      else ctx.lineTo(sp.x, sp.y);
+    for (let b = 0; b < bucket.length; b++) {
+      const pts = bucket[b].points;
+      if (pts.length < 2) continue;
+      ctx.moveTo((pts[0].x - vcx) * zoom + halfW, -(pts[0].y - vcy) * zoom + halfH);
+      for (let k = 1; k < pts.length; k++) {
+        ctx.lineTo((pts[k].x - vcx) * zoom + halfW, -(pts[k].y - vcy) * zoom + halfH);
+      }
     }
     ctx.stroke();
+  }
+  ctx.restore();
 
-    if (options.showLabels && (el.code || el.diameter)) {
-      const mp = worldToScreen(el.midpoint.x, el.midpoint.y, view, width, height);
-      const label = el.diameter ? `${el.code} (${el.diameter})` : el.code;
-      ctx.font = '700 18px Cairo, sans-serif';
-      const tw = ctx.measureText(label).width;
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(mp.x - tw / 2 - 8, mp.y - 14, tw + 16, 28, 6);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#0F172A';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, mp.x, mp.y);
+  if (options.showLabels && visiblePipes <= 120) {
+    ctx.save();
+    ctx.font = '700 18px Cairo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const [color, bucket] of pipeBuckets) {
+      for (let b = 0; b < bucket.length; b++) {
+        const el = bucket[b];
+        if (!el.code && !el.diameter) continue;
+        const mp = worldToScreen(el.midpoint.x, el.midpoint.y, view, width, height);
+        const label = el.diameter ? `${el.code} (${el.diameter})` : el.code;
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(mp.x - tw / 2 - 8, mp.y - 14, tw + 16, 28, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#0F172A';
+        ctx.fillText(label, mp.x, mp.y);
+      }
     }
     ctx.restore();
   }
@@ -193,7 +240,7 @@ export function renderCadDrawingToDataUrl(
   ctx.lineWidth = 4;
   ctx.strokeRect(12, 12, width - 24, height - 24);
 
-  // North Arrow (Top-Left corner of CAD drawing)
+  // North Arrow
   const nx = 85;
   const ny = 95;
   ctx.save();
@@ -226,11 +273,11 @@ export function renderCadDrawingToDataUrl(
   ctx.fillText('N', nx, ny + 31);
   ctx.restore();
 
-  // Scale Bar (Bottom-Left)
+  // Scale Bar
   const targetBarPx = 220;
-  const rawWorldBar = targetBarPx / Math.max(1e-6, view.zoom);
+  const rawWorldBar = targetBarPx / zoom;
   const niceBar = niceGridStep(rawWorldBar * 8);
-  const barPx = niceBar * view.zoom;
+  const barPx = niceBar * zoom;
   const barMeters = niceBar * project.meta.unitScaleToMeters;
   if (barPx > 30 && barPx < 500) {
     const bx = 48;

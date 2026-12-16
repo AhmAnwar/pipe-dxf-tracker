@@ -29,6 +29,7 @@ import type {
 import { parseDxfString } from './lib/dxfParser';
 import { generateSamplePipeNetworkDxf } from './lib/sampleDxf';
 import { computeDashboardSummary } from './lib/dashboardStats';
+import { loadProjectFromIndexedDb, saveProjectToIndexedDb } from './lib/projectStorage';
 import type { ViewTransform } from './lib/cadGeometry';
 import { CadCanvas } from './components/CadCanvas';
 import { DashboardPanel } from './components/DashboardPanel';
@@ -52,6 +53,7 @@ function createEmptyProject(): ProjectState {
       unitScaleToMeters: 1,
       savedAt: new Date().toISOString(),
     },
+    originOffset: { x: 0, y: 0 },
     statuses: DEFAULT_STATUSES.map((s) => ({ ...s })),
     layers: {},
     elements: [],
@@ -71,25 +73,14 @@ export function App() {
     }
   });
 
-  const [project, setProject] = useState<ProjectState>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as ProjectState;
-        if (parsed && Array.isArray(parsed.elements) && Array.isArray(parsed.statuses)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore corrupted storage
-    }
-    return createEmptyProject();
-  });
+  const [project, setProject] = useState<ProjectState>(() => createEmptyProject());
+  const [hydrated, setHydrated] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [fitNonce, setFitNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const canvasViewportRef = useRef<{
@@ -108,6 +99,34 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Restore saved project from IndexedDB (fallback to legacy localStorage once)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const idbProj = await loadProjectFromIndexedDb();
+      if (!active) return;
+      if (idbProj) {
+        setProject(idbProj);
+      } else {
+        try {
+          const legacy = localStorage.getItem(LOCAL_STORAGE_KEY);
+          if (legacy) {
+            const parsed = JSON.parse(legacy) as ProjectState;
+            if (parsed && Array.isArray(parsed.elements) && Array.isArray(parsed.statuses)) {
+              setProject(parsed);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+      setHydrated(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Sync dark mode class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -120,14 +139,14 @@ export function App() {
     }
   }, [darkMode]);
 
-  // Auto-save project to localStorage
+  // Debounced auto-save to IndexedDB (supports 44,000+ elements without freezing UI)
   useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
-    } catch {
-      // ignore quota error for very large DXF files
-    }
-  }, [project]);
+    if (!hydrated || project.elements.length === 0) return;
+    const timer = setTimeout(() => {
+      void saveProjectToIndexedDb(project);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [project, hydrated]);
 
   const unitShortLabel = DRAWING_UNITS[project.meta.drawingUnit]?.shortLabel ?? 'م';
 
@@ -142,10 +161,10 @@ export function App() {
     [project.elements, project.layers, project.statuses, project.meta.unitScaleToMeters]
   );
 
-  const selectedElements = useMemo(
-    () => project.elements.filter((el) => selectedIds.has(el.id)),
-    [project.elements, selectedIds]
-  );
+  const selectedElements = useMemo(() => {
+    if (selectedIds.size === 0) return [];
+    return project.elements.filter((el) => selectedIds.has(el.id));
+  }, [project.elements, selectedIds]);
 
   const loadDxfContent = useCallback(
     (content: string, fileName: string) => {
@@ -173,14 +192,16 @@ export function App() {
           unitScaleToMeters: unitMeta.scaleToMeters,
           savedAt: new Date().toISOString(),
         },
+        originOffset: parsed.originOffset,
         layers: parsed.layers,
         elements: parsed.elements,
         annotations: parsed.annotations,
         bounds: parsed.bounds,
       }));
       setSelectedIds(new Set());
+      setFitNonce((n) => n + 1);
       showToast(
-        `تم استيراد ${parsed.elements.length} عنصر (${Object.keys(parsed.layers).length} طبقات) بنجاح`
+        `تم استيراد ${parsed.elements.length.toLocaleString('en-US')} عنصر (${Object.keys(parsed.layers).length} طبقات) بنجاح`
       );
     },
     [project.statuses, showToast]
@@ -208,13 +229,12 @@ export function App() {
     loadDxfContent(sample, 'sample-pipe-network.dxf');
   }, [loadDxfContent]);
 
-  // Save / Open .json project
   const handleSaveProjectJson = () => {
     const updated: ProjectState = {
       ...project,
       meta: { ...project.meta, savedAt: new Date().toISOString() },
     };
-    const blob = new Blob([JSON.stringify(updated, null, 2)], {
+    const blob = new Blob([JSON.stringify(updated)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
@@ -237,6 +257,7 @@ export function App() {
         }
         setProject(parsed);
         setSelectedIds(new Set());
+        setFitNonce((n) => n + 1);
         showToast(`تم استعادة المشروع "${parsed.meta.projectName}" بنجاح`);
       } catch {
         showToast('تعذر قراءة ملف المشروع JSON. تأكد من سلامة الملف.');
@@ -245,7 +266,6 @@ export function App() {
     reader.readAsText(file);
   };
 
-  // Status assignment & element metadata updates
   const handleAssignStatus = (statusId: string) => {
     if (selectedIds.size === 0) return;
     const now = new Date().toISOString();
@@ -290,7 +310,6 @@ export function App() {
     showToast('تم تحديث بيانات الخطوط المحددة');
   };
 
-  // Layer actions
   const handleToggleLayerVisible = (layerName: string) => {
     setProject((prev) => ({
       ...prev,
@@ -317,6 +336,22 @@ export function App() {
     }));
   };
 
+  const handleIsolateLayer = (layerName: string) => {
+    setProject((prev) => {
+      const next = { ...prev.layers };
+      for (const k of Object.keys(next)) {
+        next[k] = {
+          ...next[k],
+          visible: k === layerName,
+          isReference: k === layerName ? false : next[k].isReference,
+        };
+      }
+      return { ...prev, layers: next };
+    });
+    setFitNonce((n) => n + 1);
+    showToast(`تم عزل الطبقة "${layerName}" وملاءمة العرض`);
+  };
+
   const handleShowAllLayers = () => {
     setProject((prev) => {
       const next = { ...prev.layers };
@@ -325,6 +360,7 @@ export function App() {
       }
       return { ...prev, layers: next };
     });
+    setFitNonce((n) => n + 1);
   };
 
   const handleShowPipesOnly = () => {
@@ -335,9 +371,9 @@ export function App() {
       }
       return { ...prev, layers: next };
     });
+    setFitNonce((n) => n + 1);
   };
 
-  // Status Manager CRUD
   const handleUpdateStatus = (id: string, patch: Partial<StatusDefinition>) => {
     setProject((prev) => ({
       ...prev,
@@ -441,7 +477,6 @@ export function App() {
 
         {/* Action Toolbar */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Import DXF */}
           <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-bold text-white dark:text-slate-900 hover:opacity-90 transition">
             <Upload className="h-3.5 w-3.5" />
             استيراد DXF
@@ -467,7 +502,6 @@ export function App() {
             <span className="hidden sm:inline">عينة تجريبية</span>
           </button>
 
-          {/* Drawing Unit Selector */}
           <select
             value={project.meta.drawingUnit}
             onChange={(e) => handleUnitChange(e.target.value as DrawingUnit)}
@@ -481,7 +515,6 @@ export function App() {
             ))}
           </select>
 
-          {/* Save / Load JSON */}
           <button
             type="button"
             onClick={handleSaveProjectJson}
@@ -511,7 +544,6 @@ export function App() {
             />
           </label>
 
-          {/* Status Settings */}
           <button
             type="button"
             onClick={() => setStatusModalOpen(true)}
@@ -522,7 +554,6 @@ export function App() {
             <span className="hidden xl:inline">الحالات</span>
           </button>
 
-          {/* Export PDF & Drawing CTA */}
           <button
             type="button"
             disabled={project.elements.length === 0}
@@ -533,7 +564,6 @@ export function App() {
             تصدير PDF والتقرير
           </button>
 
-          {/* Dark / Light Toggle */}
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
@@ -549,7 +579,6 @@ export function App() {
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar (RTL Right) */}
         <aside className="w-80 lg:w-96 shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col overflow-hidden">
-          {/* Sidebar Tabs */}
           <div className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 p-1 gap-1">
             <button
               type="button"
@@ -617,6 +646,7 @@ export function App() {
                 layers={project.layers}
                 onToggleVisible={handleToggleLayerVisible}
                 onToggleReference={handleToggleLayerReference}
+                onIsolateLayer={handleIsolateLayer}
                 onShowAll={handleShowAllLayers}
                 onShowPipesOnly={handleShowPipesOnly}
               />
@@ -655,6 +685,8 @@ export function App() {
             layers={project.layers}
             statuses={project.statuses}
             bounds={project.bounds}
+            originOffset={project.originOffset}
+            fitNonce={fitNonce}
             selectedIds={selectedIds}
             unitScaleToMeters={project.meta.unitScaleToMeters}
             unitShortLabel={unitShortLabel}
@@ -665,7 +697,7 @@ export function App() {
             onLoadSample={handleLoadSample}
           />
 
-          {/* Quick Floating Legend / One-Click Status Bar when elements exist */}
+          {/* Quick Floating Legend */}
           {project.elements.length > 0 && (
             <div className="pointer-events-auto absolute top-3 left-3 hidden xl:flex flex-col gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-2.5 shadow-lg backdrop-blur max-w-[230px]">
               <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-slate-200">
@@ -714,7 +746,6 @@ export function App() {
         </main>
       </div>
 
-      {/* Modals */}
       <StatusManagerModal
         open={statusModalOpen}
         statuses={project.statuses}
@@ -734,7 +765,6 @@ export function App() {
         onClose={() => setExportModalOpen(false)}
       />
 
-      {/* Toast notification */}
       {toast && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-slate-900 dark:bg-slate-100 px-4 py-2.5 text-xs font-bold text-white dark:text-slate-900 shadow-xl">
           {toast}
