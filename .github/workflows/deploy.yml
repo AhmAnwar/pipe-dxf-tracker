@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build production bundle
+        env:
+          GITHUB_PAGES: 'true'
+          VITE_BASE_PATH: '/pipe-dxf-tracker/'
         run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5
